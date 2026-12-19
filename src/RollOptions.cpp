@@ -58,6 +58,17 @@ void RollOptions::reset(void) {
 
 
 
+double RollOptions::getLengthDpi(void) const {
+	return m_lengthDpi;
+}
+
+
+void RollOptions::setLengthDpi(double value) {
+	m_lengthDpi = value;
+}
+
+
+
 //////////////////////////////
 //
 // RollOptions::getAspectRatioThreshold --

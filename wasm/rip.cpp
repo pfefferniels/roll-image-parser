@@ -92,17 +92,19 @@ int rip_load_row(unsigned index) {
 //
 // rip_analyse -- Analyses the image as a roll of type `rollType` (see
 //     RollType), reading a hole wider than `aspect` times its length as
-//     torn paper, and returns the analysis as JSON.  The text lasts until
+//     torn paper, of a scan of `dpi` pixels an inch along the roll, and
+//     returns the analysis as JSON.  The text lasts until
 //     the next call.  Writes the steps of the analysis to stderr as they
 //     begin, as "STEP n: name".
 //
 
 EMSCRIPTEN_KEEPALIVE
-const char* rip_analyse(int rollType, double aspect) {
+const char* rip_analyse(int rollType, double aspect, double dpi) {
 	try {
 		if (!roll) { throw std::logic_error("no image begun"); }
 		setRollType(*roll, rollType);
 		roll->setAspectRatioThreshold(aspect);
+		roll->setLengthDpi(dpi);
 		roll->setDebugOn();
 		roll->setWarningOn();
 		roll->analyze();

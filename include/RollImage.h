@@ -106,6 +106,10 @@ class RollImage : public TiffFile, public RollOptions {
 		// came first, and this is the next row, counting from 0.
 		// Complexity: O(getCols()).
 		void            loadGreenRow                  (ulongint row, const ucharint* green);
+		// analyze -- Finds the holes, tears and margins of the image.  Throws
+		// std::runtime_error where the image is no roll the parser can read:
+		// one shorter than 2000 rows, one without a leader at the top, one in
+		// which no holes are found.
 		void            analyze                       (void);
 		void            analyzeHoles                  (void);
 		void            mergePixelOverlay             (std::fstream& output);

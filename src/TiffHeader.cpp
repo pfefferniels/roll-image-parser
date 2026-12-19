@@ -31,6 +31,7 @@
 
 
 #include "TiffHeader.h"
+#include "Fail.h"
 
 #include <stdlib.h>
 #include <cstring>
@@ -658,8 +659,7 @@ bool TiffHeader::checkBitsPerSample(std::fstream& input, int datatype, ulonglong
 
 void TiffHeader::writeDirectoryOffset(std::ostream& output, ulonglongint offset) {
 	if (m_diroffset_offset == 0) {
-		std::cerr << "Error: directory offset unknown" << std::endl;
-		exit(1);
+		rip::fail("Error: directory offset unknown");
 	}
 	output.seekp(m_diroffset_offset, output.beg);
 	if (this->isBigTiff()) {
@@ -684,8 +684,7 @@ bool TiffHeader::writeDirectoryEntry(std::fstream& output, int tag, int newvalue
 	// get the parameter type (tag) and make sure it is the expected one
 	int id = readLittleEndian2ByteUInt(output);
 	if (id != tag) {
-		std::cerr << "Error: found tag " << id << " but expecting " << tag << std::endl;
-		exit(1);
+		rip::fail("Error: found tag ", id, " but expecting ", tag);
 	}
 
 	// get the data type
@@ -714,8 +713,7 @@ bool TiffHeader::writeDirectoryEntry(std::fstream& output, int tag, int newvalue
 			break;
 
 		default:
-			std::cerr << "Error: unknown tag " << id << std::endl;
-			exit(1);
+			rip::fail("Error: unknown tag ", id);
 	}
 
 	return true;
@@ -735,9 +733,7 @@ void TiffHeader::writeEntryUInteger(std::fstream& output, int datatype,
 
 	if (count != 1) {
 		if (!((tag == 273) || (tag == 279))) {
-			std::cerr << "Problem1 reading value, bad parameter count: " << count << std::endl;
-			std::cerr << "TAG IS " << tag << std::endl;
-			exit(1);
+			rip::fail("Problem1 reading value, bad parameter count: ", count, "; TAG IS ", tag);
 		}
 	}
 
@@ -799,13 +795,10 @@ void TiffHeader::writeEntryUInteger(std::fstream& output, int datatype,
 		if (this->isBigTiff()) {
 			writeLittleEndian8ByteUInt(output, value);
 		} else {
-			std::cerr << "32-bit TIFF images should not have this data type." << std::endl;
-			exit(1);
+			rip::fail("32-bit TIFF images should not have this data type.");
 		}
 	} else {
-		std::cerr << "Unknown directory entry data type: " << datatype << std::endl;
-		std::cerr << "For TIFF tag " << tag << std::endl;
-		exit(1);
+		rip::fail("Unknown directory entry data type: ", datatype, "; For TIFF tag ", tag);
 	}
 
 }
@@ -823,9 +816,7 @@ ulonglongint TiffHeader::readEntryUInteger(std::fstream& input, int datatype,
 		ulonglongint count, int tag) {
 	if (count != 1) {
 		if (!((tag == 273) || (tag == 279))) {
-			std::cerr << "Problem2 reading value, bad parameter count: " << count << std::endl;
-			std::cerr << "TAG IS " << tag << std::endl;
-			exit(1);
+			rip::fail("Problem2 reading value, bad parameter count: ", count, "; TAG IS ", tag);
 		}
 	}
 
@@ -887,13 +878,10 @@ ulonglongint TiffHeader::readEntryUInteger(std::fstream& input, int datatype,
 		if (this->isBigTiff()) {
 			output = readLittleEndian8ByteUInt(input);
 		} else {
-			std::cerr << "32-bit TIFF images should not have this data type." << std::endl;
-			exit(1);
+			rip::fail("32-bit TIFF images should not have this data type.");
 		}
 	} else {
-		std::cerr << "Unknown directory entry data type: " << datatype << std::endl;
-		std::cerr << "For TIFF tag " << tag << std::endl;
-		exit(1);
+		rip::fail("Unknown directory entry data type: ", datatype, "; For TIFF tag ", tag);
 	}
 
 	return output;
@@ -909,12 +897,10 @@ ulonglongint TiffHeader::readEntryUInteger(std::fstream& input, int datatype,
 double TiffHeader::readType5Value(std::fstream& input, int datatype,
 		ulonglongint count, int tag) {
 	if (count != 1) {
-		std::cerr << "Problem3 reading value, bad parameter count: " << count << std::endl;
-		exit(1);
+		rip::fail("Problem3 reading value, bad parameter count: ", count);
 	}
 	if (datatype != 5) {
-		std::cerr << "Wrong data type for reading a double value: " << datatype << "." << std::endl;
-		exit(1);
+		rip::fail("Wrong data type for reading a double value: ", datatype, ".");
 	}
 
 
@@ -948,19 +934,16 @@ std::string TiffHeader::readType1ByteArray(std::fstream& input, int datatype,
 	ulonglongint count, int tag) {
 
 	if (count <= 0) {
-		std::cerr << "Problem4 reading value, bad parameter count: " << count << std::endl;
-		exit(1);
+		rip::fail("Problem4 reading value, bad parameter count: ", count);
 	}
 	if (datatype != 1) {
-		std::cerr << "Wrong data type for reading a byte array: " << datatype << "." << std::endl;
-		exit(1);
+		rip::fail("Wrong data type for reading a byte array: ", datatype, ".");
 	}
 
 	std::vector<char> value(count, 0);
 
 	if (this->isBigTiff()) {
-		std::cerr << "DON'T KNOW HOW TO READ A BIGTIFF BYTE ARRAY" << std::endl;
-		exit(1);
+		rip::fail("DON'T KNOW HOW TO READ A BIGTIFF BYTE ARRAY");
 	} else {
 		ulonglongint offset;
 		offset = readLittleEndian4ByteUInt(input);
@@ -990,12 +973,10 @@ std::string TiffHeader::readType2String(std::fstream& input, int datatype,
 		ulonglongint count, int tag) {
 
 	if (count <= 0) {
-		std::cerr << "Problem4 reading value, bad parameter count: " << count << std::endl;
-		exit(1);
+		rip::fail("Problem4 reading value, bad parameter count: ", count);
 	}
 	if (datatype != 2) {
-		std::cerr << "Wrong data type for reading a string: " << datatype << "." << std::endl;
-		exit(1);
+		rip::fail("Wrong data type for reading a string: ", datatype, ".");
 	}
 
 	int size = count + 100;
@@ -1005,8 +986,7 @@ std::string TiffHeader::readType2String(std::fstream& input, int datatype,
 	}
 
 	if (this->isBigTiff()) {
-		std::cerr << "DON'T KNOW HOW TO READ A BIGTIFF STRING" << std::endl;
-		exit(1);
+		rip::fail("DON'T KNOW HOW TO READ A BIGTIFF STRING");
 	} else {
 		ulonglongint offset;
 		offset = readLittleEndian4ByteUInt(input);

@@ -17,9 +17,6 @@ namespace rip {
 #endif
 static const char* const SOFTWARE_NAME = "https://github.com/pfefferniels/roll-image-parser";
 
-// The resolution along the roll that every scan is taken to have.
-static const double LENGTH_DPI = 300.25;
-
 
 // Now, in ISO 8601 and UTC.
 static std::string isoNow(void) {
@@ -93,7 +90,7 @@ std::ostream& RollImage::printHoleAnalysis(std::ostream& out) {
 	json.key("image").beginObject()
 		.key("width").value(getCols())
 		.key("length").value(getRows())
-		.key("dpi").value(LENGTH_DPI)
+		.key("dpi").value(getLengthDpi())
 		.endObject();
 	json.key("paper").beginObject()
 		.key("width").value(getAverageRollWidth())

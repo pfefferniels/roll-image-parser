@@ -12,6 +12,7 @@
 
 #include "RollImage.h"
 #include "DepthFirstFill.h"
+#include "Fail.h"
 #include "HoleInfo.h"
 #include "ShiftInfo.h"
 #include "CheckSum.h"
@@ -181,6 +182,11 @@ void RollImage::analyze(void) {
 	start_time = std::chrono::system_clock::now();
 #endif
 
+	// The margins are read over the first and the last thousand rows.
+	if (getRows() < 2000) {
+		rip::fail("The image is ", getRows(), " rows long, too short for a roll: the parser needs 2000 at least.");
+	}
+
 	if (m_debug) { cerr << "STEP 1: analyzeBasicMargins" << endl; }
 	analyzeBasicMargins();
 	if (m_debug) { cerr << "STEP 2: analyzeLeaders" << endl; }
@@ -191,6 +197,9 @@ void RollImage::analyze(void) {
 	generateDriftCorrection(0.01);
 	if (m_debug) { cerr << "STEP 5: analyzeHoles" << endl; }
 	analyzeHoles();
+	if (std::none_of(holes.begin(), holes.end(), [](HoleInfo* hole) { return hole->isMusicHole(); })) {
+		rip::fail("No holes found on the paper: either the image is no roll, or the threshold (", getThreshold(), ") is set wrong.");
+	}
 	if (m_debug) { cerr << "STEP 6: analyzeTears" << endl; }
 	analyzeTears();
 	if (m_debug) { cerr << "STEP 7: analyzeShifts" << endl; }
@@ -2681,17 +2690,9 @@ void RollImage::analyzeLeaders(void) {
 	} else if ((topLeftAvg < botLeftAvg) && (topRightAvg > botRightAvg)) {
 		// leader is on the bottom of the image, so don't continue processing
 		// eventually, perhaps reverse processing.
-		std::cerr << "Cannot deal with bottom leader" << std::endl;
-		exit(1);
+		rip::fail("The leader is at the bottom of the image; the parser reads a roll from its leader at the top.");
 	} else {
-		std::cerr << "Cannot find leader (deal with partial rolls later)." << std::endl;
-		std::cerr << "TOP LEFT SHOULD BE GREATER THAN BOTTOM LEFT:" << std::endl;
-		std::cerr << "   TOP    LEFT  AVERAGE " << topLeftAvg << std::endl;
-		std::cerr << "   BOTTOM LEFT  AVERAGE " << botLeftAvg << std::endl;
-		std::cerr << "TOP RIGHT SHOULD BE GREATER THAN BOTTOM RIGHT:" << std::endl;
-		std::cerr << "TOP    RIGHT AVERAGE " << topRightAvg << std::endl;
-		std::cerr << "BOTTOM RIGHT AVERAGE " << botRightAvg << std::endl;
-		exit(1);
+		rip::fail("No leader at the top of the image (margin averages: bass ", topLeftAvg, " at the top, ", botLeftAvg, " at the bottom; treble ", topRightAvg, " at the top, ", botRightAvg, " at the bottom): the parser does not read a partial roll.");
 	}
 
 	ulongint leftLeaderBoundary = 0;
@@ -2785,12 +2786,6 @@ ulongint RollImage::getBoundary(std::vector<int>& status) {
 
 	// make a guess at six inches if not found
 	return 6 * 300;
-
-	std::cerr << "COULD NOT FIND LEADER BOUNDARY" << std::endl;
-	std::cerr << "SEARCH LENGTH:\t" << status.size() << std::endl;
-	std::cerr << "WINDOW SIZE:\t" << windowsize*2+1 << endl;
-	exit(1);
-	return 0;
 }
 
 
@@ -4607,7 +4602,7 @@ void RollImage::insertRollImageProperties(MidiFile& midifile) {
 	midifile.addText(0, 0, ss.str()); ss.str("");
 	ss << "@THRESHOLD:\t\t"         << getThreshold()                << "";
 	midifile.addText(0, 0, ss.str()); ss.str("");
-	ss << "@LENGTH_DPI:\t\t"        << 300.25                        << "ppi";
+	ss << "@LENGTH_DPI:\t\t"        << getLengthDpi()                 << "ppi";
 	midifile.addText(0, 0, ss.str()); ss.str("");
 	ss << "@IMAGE_WIDTH:\t\t"       << getCols()                     << "px";
 	midifile.addText(0, 0, ss.str()); ss.str("");
@@ -4852,7 +4847,7 @@ std::ostream& RollImage::printRollImageProperties(std::ostream& out) {
 	out << "@DRUID:\t\t\t"           << getDruid()                    << "\n";
 	out << "@ROLL_TYPE:\t\t"         << getRollType()                 << "\n";
 	out << "@THRESHOLD:\t\t"         << getThreshold()                << "\n";
-	out << "@LENGTH_DPI:\t\t"        << 300.25                        << "ppi\n";
+	out << "@LENGTH_DPI:\t\t"        << getLengthDpi()                 << "ppi\n";
 	out << "@IMAGE_WIDTH:\t\t"       << getCols()                     << "px\n";
 	out << "@IMAGE_LENGTH:\t\t"      << getRows()                     << "px\n";
 	out << "@ROLL_WIDTH:\t\t"        << averageRollWidth              << "px\n";

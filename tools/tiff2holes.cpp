@@ -21,12 +21,14 @@
 //     --88       Assume a 88-note roll
 //     -t         Set the paper/hole brightness boundary (from 0-255, with 249 being the default).
 //     --aspect   Set the maximum hole width/length before it is read as a tear (default 1.25).
+//     --dpi      The resolution of the scan along the roll, which the analysis reports (default 300.25).
 //     --json     Write the analysis as JSON (see RollImage::printHoleAnalysis) rather than ATON.
 //
 
 #include "RollImage.h"
 #include "Options.h"
 
+#include <stdexcept>
 #include <vector>
 
 using namespace std;
@@ -46,6 +48,7 @@ int main(int argc, char** argv) {
 	options.define("8|88|88-note|88-hole=b", "Assume 88-note roll");
 	options.define("t|threshold=i:249", "Brightness threshold for hole/paper separation");
 	options.define("aspect=d:1.25", "Maximum hole width/length before it is read as a tear");
+	options.define("dpi=d:300.25", "Resolution of the scan along the roll, in pixels an inch");
 	options.define("json=b", "Write the analysis as JSON rather than ATON");
 	options.process(argc, argv);
 
@@ -87,15 +90,21 @@ int main(int argc, char** argv) {
 	// A one-bit scanner that slices generously blooms holes across the sensor
 	// without lengthening them along the transport, which reads as a tear.
 	roll.setAspectRatioThreshold(options.getDouble("aspect"));
+	roll.setLengthDpi(options.getDouble("dpi"));
 
-	roll.setDebugOn();
-	roll.setWarningOn();
-	roll.loadGreenChannel(threshold);
-	roll.analyze();
-	if (options.getBoolean("json")) {
-		roll.printHoleAnalysis(cout);
-	} else {
-		roll.printRollImageProperties();
+	try {
+		roll.setDebugOn();
+		roll.setWarningOn();
+		roll.loadGreenChannel(threshold);
+		roll.analyze();
+		if (options.getBoolean("json")) {
+			roll.printHoleAnalysis(cout);
+		} else {
+			roll.printRollImageProperties();
+		}
+	} catch (const std::exception& e) {
+		cerr << "tiff2holes: " << e.what() << endl;
+		return 1;
 	}
 
 	return 0;
