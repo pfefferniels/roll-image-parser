@@ -13,6 +13,8 @@
 
 #include "CheckSum.h"
 
+#include <cstdint>
+
 #include <string.h>
 #include <assert.h>
 
@@ -191,22 +193,22 @@ int main (void) {
 // Rotation is separate from addition to prevent recomputation.
 
 #define FF(a, b, c, d, x, s, ac) { \
-	  (a) += F ((b), (c), (d)) + (x) + (unsigned long)(ac); \
+	  (a) += F ((b), (c), (d)) + (x) + (uint32_t)(ac); \
 	  (a) = ROTATE_LEFT ((a), (s)); \
 	  (a) += (b); \
 	  }
 #define GG(a, b, c, d, x, s, ac) { \
-	  (a) += G ((b), (c), (d)) + (x) + (unsigned long)(ac); \
+	  (a) += G ((b), (c), (d)) + (x) + (uint32_t)(ac); \
 	  (a) = ROTATE_LEFT ((a), (s)); \
 	  (a) += (b); \
 	  }
 #define HH(a, b, c, d, x, s, ac) { \
-	  (a) += H ((b), (c), (d)) + (x) + (unsigned long)(ac); \
+	  (a) += H ((b), (c), (d)) + (x) + (uint32_t)(ac); \
 	  (a) = ROTATE_LEFT ((a), (s)); \
 	  (a) += (b); \
 	  }
 #define II(a, b, c, d, x, s, ac) { \
-	  (a) += I ((b), (c), (d)) + (x) + (unsigned long)(ac); \
+	  (a) += I ((b), (c), (d)) + (x) + (uint32_t)(ac); \
 	  (a) = ROTATE_LEFT ((a), (s)); \
 	  (a) += (b); \
 	  }
@@ -246,11 +248,11 @@ void CheckSum::MD5Update(MD5_CTX *context, unsigned char *input,
 	index = (unsigned int)((context->count[0] >> 3) & 0x3F);
 
 	// Update number of bits
-	if ((context->count[0] += ((unsigned long)inputLen << 3))
-				< ((unsigned long)inputLen << 3)) {
+	if ((context->count[0] += ((uint32_t)inputLen << 3))
+				< ((uint32_t)inputLen << 3)) {
 		context->count[1]++;
 	}
-	context->count[1] += ((unsigned long)inputLen >> 29);
+	context->count[1] += ((uint32_t)inputLen >> 29);
 
 	partLen = 64 - index;
 
@@ -318,8 +320,8 @@ void CheckSum::MD5Final(unsigned char digest[16], MD5_CTX *context) {
 //      based on block.
 //
 
-void CheckSum::MD5Transform(unsigned long state[4], unsigned char block[64]) {
-	unsigned long a = state[0], b = state[1], c = state[2], d = state[3], x[16];
+void CheckSum::MD5Transform(uint32_t state[4], unsigned char block[64]) {
+	uint32_t a = state[0], b = state[1], c = state[2], d = state[3], x[16];
 	Decode (x, block, 64);
 
 	// Round 1
@@ -407,11 +409,11 @@ void CheckSum::MD5Transform(unsigned long state[4], unsigned char block[64]) {
 
 //////////////////////////////
 //
-// CheckSum::Encode -- Encodes input (unsigned long) into output
+// CheckSum::Encode -- Encodes input (uint32_t) into output
 //       (unsigned char).  Assumes len is a multiple of 4.
 //
 
-void CheckSum::Encode(unsigned char *output, unsigned long *input,
+void CheckSum::Encode(unsigned char *output, uint32_t *input,
 		unsigned int len) {
 	unsigned int i, j;
 	for (i=0, j=0; j<len; i++, j+= 4) {
@@ -427,16 +429,16 @@ void CheckSum::Encode(unsigned char *output, unsigned long *input,
 //////////////////////////////
 //
 // CheckSum::Decode -- Decodes input (unsigned char) into
-//      output (unsigned long).  Assumes len is a multiple of 4.
+//      output (uint32_t).  Assumes len is a multiple of 4.
 
-void CheckSum::Decode (unsigned long *output, unsigned char *input,
+void CheckSum::Decode (uint32_t *output, unsigned char *input,
 		unsigned int len) {
 	unsigned int i, j;
 	for (i=0, j=0; j<len; i++, j+=4) {
-		output[i] = ((unsigned long)input[j])			   |
-						(((unsigned long)input[j+1]) << 8)  |
-						(((unsigned long)input[j+2]) << 16) |
-						(((unsigned long)input[j+3]) << 24);
+		output[i] = ((uint32_t)input[j])			   |
+						(((uint32_t)input[j+1]) << 8)  |
+						(((uint32_t)input[j+2]) << 16) |
+						(((uint32_t)input[j+3]) << 24);
 	}
 }
 
@@ -445,40 +447,6 @@ void CheckSum::Decode (unsigned long *output, unsigned char *input,
 // MD5C.C - RSA Data Security, Inc., MD5 message-digest algorithm
 //
 ///////////////////////////////////////////////////////////////////////////////
-
-
-//////////////////////////////
-//
-// CheckSum::getMD5Sum -- interface to the previous functions.
-//
-
-string CheckSum::getMD5Sum(vector<vector<unsigned char> >& data) {
-	MD5_CTX context;
-	MD5Init(&context);
-
-	for (int i=0; i<(int)data.size(); i++) {
-		int count    = data[i].size() / 64;
-		int leftover = data[i].size() % 64;
-		for (int j=0; j<count; j++) {
-			MD5Update(&context, data[i].data() + j * 64, 64);
-		}
-		if (leftover > 0) {
-			MD5Update(&context, data[i].data() + count*64, leftover);
-		}
-	}
-
-	stringstream outvalue;
-	unsigned char digest[16] = {0};
-	MD5Final(digest, &context);
-	for (int i=0; i<16; i++) {
-		if ((int)digest[i] < 16) {
-			outvalue << "0";
-		}
-		outvalue << hex << (int)digest[i] << dec;
-	}
-	return outvalue.str();
-}
-
 
 
 //////////////////////////////
@@ -550,3 +518,40 @@ void CheckSum::getMD5Sum(ostream& out, stringstream& data) {
 
 
 
+
+
+
+//////////////////////////////
+//
+// MD5Digest -- see CheckSum.h.
+//
+
+MD5Digest::MD5Digest(void) {
+	MD5Init(&m_context);
+}
+
+
+void MD5Digest::append(const unsigned char* data, size_t length) {
+	// MD5Update takes at most an unsigned int of bytes at a time.
+	const size_t most = 1u << 30;
+	while (length > 0) {
+		size_t piece = length < most ? length : most;
+		MD5Update(&m_context, const_cast<unsigned char*>(data), (unsigned int)piece);
+		data += piece;
+		length -= piece;
+	}
+}
+
+
+std::string MD5Digest::hex(void) const {
+	MD5_CTX finished = m_context;
+	unsigned char digest[16] = {0};
+	MD5Final(digest, &finished);
+	static const char digits[] = "0123456789abcdef";
+	std::string out(32, '0');
+	for (int i=0; i<16; i++) {
+		out[2*i]   = digits[digest[i] >> 4];
+		out[2*i+1] = digits[digest[i] & 0xf];
+	}
+	return out;
+}
