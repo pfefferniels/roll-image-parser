@@ -2576,29 +2576,27 @@ void RollImage::waterfallUpMargins(void) {
 // RollImage::waterfallRightMargins -- Fill in margin areas that are blocked
 //     from up/down by dust by going right from the left side of the image.
 //     This function is needed to go around fingerprints to avoid spurious
-//     hole detection on the edges of the roll.
+//     hole detection on the edges of the roll.  Each row is filled on its
+//     own, so the image is walked a row at a time.
 //
 
 void RollImage::waterfallRightMargins(void) {
 	ulongint rows = getRows();
 	ulongint cols = getCols();
 
-	for (ulongint c=0; c<cols-1; c++) {
-		for (ulongint r=0; r<rows; r++) {
-			if (pixelType.at(r).at(c) != PIX_MARGIN) {
+	for (ulongint r=0; r<rows; r++) {
+		auto row = pixelType[r];
+		for (ulongint c=0; c+1<cols; c++) {
+			if (row[c] != PIX_MARGIN || row[c+1] == PIX_PAPER) {
 				continue;
 			}
-			if (pixelType.at(r).at(c+1) != PIX_PAPER) {
-				pixelType.at(r).at(c+1) = PIX_MARGIN;
-				if (c < cols/2) {
-					if (c+1 > (ulongint)leftMarginIndex.at(r)) {
-						leftMarginIndex.at(r) = c+1;
-					}
-				} else {
-					if (c+1 < (ulongint)rightMarginIndex.at(r)) {
-						rightMarginIndex.at(r-1) = c+1;
-					}
+			row[c+1] = PIX_MARGIN;
+			if (c < cols/2) {
+				if (c+1 > (ulongint)leftMarginIndex[r]) {
+					leftMarginIndex[r] = c+1;
 				}
+			} else if (c+1 < (ulongint)rightMarginIndex[r]) {
+				rightMarginIndex[r] = c+1;
 			}
 		}
 	}
@@ -2611,29 +2609,27 @@ void RollImage::waterfallRightMargins(void) {
 // RollImage::waterfallLeftMargins -- Fill in margin areas that are blocked
 //     from up/down by dust by going left from the right side of the image.
 //     This function is needed to go around fingerprints to avoid spurious
-//     hole detection on the edges of the roll.
+//     hole detection on the edges of the roll.  Each row is filled on its
+//     own, so the image is walked a row at a time.
 //
 
 void RollImage::waterfallLeftMargins(void) {
 	ulongint rows = getRows();
 	ulongint cols = getCols();
 
-	for (ulongint c=cols-1; c>0; c--) {
-		for (ulongint r=0; r<rows; r++) {
-			if (pixelType.at(r).at(c) != PIX_MARGIN) {
+	for (ulongint r=0; r<rows; r++) {
+		auto row = pixelType[r];
+		for (ulongint c=cols-1; c>0; c--) {
+			if (row[c] != PIX_MARGIN || row[c-1] == PIX_PAPER) {
 				continue;
 			}
-			if (pixelType.at(r).at(c-1) != PIX_PAPER) {
-				pixelType.at(r).at(c-1) = PIX_MARGIN;
-				if (c < cols/2) {
-					if (c-1 > (ulongint)leftMarginIndex.at(r)) {
-						leftMarginIndex.at(r) = c-1;
-					}
-				} else {
-					if (c-1 < (ulongint)rightMarginIndex.at(r)) {
-						rightMarginIndex.at(r) = c-1;
-					}
+			row[c-1] = PIX_MARGIN;
+			if (c < cols/2) {
+				if (c-1 > (ulongint)leftMarginIndex[r]) {
+					leftMarginIndex[r] = c-1;
 				}
+			} else if (c-1 < (ulongint)rightMarginIndex[r]) {
+				rightMarginIndex[r] = c-1;
 			}
 		}
 	}
