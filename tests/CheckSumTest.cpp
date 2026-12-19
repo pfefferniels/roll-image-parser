@@ -43,3 +43,8 @@ TEST(md5_goes_on_after_hex) {
 	append(digest, "bc");
 	CHECK_EQUAL(digest.hex(), md5("abc"));
 }
+
+TEST(crc32_is_what_cksum_prints) {
+	CHECK_EQUAL(CheckSum::crc32("This is a test.\n", 16), 2711662207u);
+	CHECK_EQUAL(CheckSum::crc32("", 0), 4294967295u);
+}

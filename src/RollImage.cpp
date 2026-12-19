@@ -1125,7 +1125,7 @@ void RollImage::analyzeRawRowPositions(void) {
 	rrp.resize(0);
 
 	std::vector<int>& cch = correctedCentroidHistogram;
-	for (uint i=0; i<cch.size(); i++) {
+	for (ulongint i=0; i<cch.size(); i++) {
 		if (cch[i] == 0) {
 			continue;
 		}

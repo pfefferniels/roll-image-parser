@@ -32,8 +32,8 @@ class CheckSum {
                     CheckSum             (void);
                    ~CheckSum             ();
 
-      // equivalent to the checksum output by "cksum" command:
-      static unsigned long crc32     (const char* buf, int length);
+      // The checksum that `cksum` prints for the `length` bytes at `buf`.
+      static uint32_t      crc32     (const char* buf, int length);
 
       // equivalent to the md5sum output by "md5sum" command:
       string               getMD5Sum (const string& data);

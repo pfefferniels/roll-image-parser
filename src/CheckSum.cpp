@@ -52,8 +52,8 @@ CheckSum::~CheckSum(void) {
 // (just the first number, not the size in bytes of the input string).
 //
 
-unsigned long CheckSum::crc32(const char* buf, int length) {
-	static long int const crctab[256] = {
+uint32_t CheckSum::crc32(const char* buf, int length) {
+	static const uint32_t crctab[256] = {
 		0x00000000,
 		0x04c11db7, 0x09823b6e, 0x0d4326d9, 0x130476dc, 0x17c56b6b,
 		0x1a864db2, 0x1e475005, 0x2608edb8, 0x22c9f00f, 0x2f8ad6d6,
@@ -108,14 +108,14 @@ unsigned long CheckSum::crc32(const char* buf, int length) {
 		0xa2f33668, 0xbcb4666d, 0xb8757bda, 0xb5365d03, 0xb1f740b4
 	};
 
-	unsigned long crc = 0;
+	uint32_t crc = 0;
 	for (int i=0; i<length; i++) {
 		crc = (crc << 8) ^ crctab[((crc >> 24) ^ *buf++) & 0xFF];
 	}
 	for (; length; length >>= 8) {
 		crc = (crc << 8) ^ crctab[((crc >> 24) ^ length) & 0xFF];
 	}
-	crc = ~crc & 0xFFFFFFFF;
+	crc = ~crc;
 	return crc;
 
 /*
