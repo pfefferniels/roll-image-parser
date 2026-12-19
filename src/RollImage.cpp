@@ -11,6 +11,7 @@
 //
 
 #include "RollImage.h"
+#include "DepthFirstFill.h"
 #include "HoleInfo.h"
 #include "ShiftInfo.h"
 #include "CheckSum.h"
@@ -125,21 +126,46 @@ string RollImage::my_to_string(int value) {
 //
 
 void RollImage::loadGreenChannel(int threshold) {
-	setThreshold(threshold);
 	ulongint rows = getRows();
 	ulongint cols = getCols();
-	this->getImageGreenChannel(monochrome);
-	pixelType.resize(rows);
+	beginGreenChannel(rows, cols, threshold);
+	std::vector<ucharint> green(cols);
 	for (ulongint r=0; r<rows; r++) {
-		pixelType[r].resize(getCols());
-		for (ulongint c=0; c<cols; c++) {
-			if (aboveThreshold(monochrome[r][c], getThreshold())) {
-				pixelType[r][c] = PIX_NONPAPER;
-			} else {
-				pixelType[r][c] = PIX_PAPER;
-			}
-		}
+		readGreenRow(r, green.data());
+		loadGreenRow(r, green.data());
 	}
+}
+
+
+
+//////////////////////////////
+//
+// RollImage::beginGreenChannel -- see RollImage.h.
+//
+
+void RollImage::beginGreenChannel(ulongint rows, ulongint cols, int threshold) {
+	setRows(rows);
+	setCols(cols);
+	setThreshold(threshold);
+	pixelType.assign(rows, cols, PIX_PAPER);
+	m_greenDigest = MD5Digest();
+}
+
+
+
+//////////////////////////////
+//
+// RollImage::loadGreenRow -- see RollImage.h.
+//
+
+void RollImage::loadGreenRow(ulongint row, const ucharint* green) {
+	auto types = pixelType[row];
+	int threshold = getThreshold();
+	// What is at least as bright as the threshold is light through the paper.
+	for (ulongint c=0; c<types.size(); c++) {
+		types[c] = aboveThreshold(green[c], threshold) ? PIX_NONPAPER : PIX_PAPER;
+	}
+	m_greenDigest.append(green, types.size());
 }
 
 
@@ -2254,47 +2280,6 @@ void RollImage::extractHole(ulongint row, ulongint col) {
 
 //////////////////////////////
 //
-// depthFirstFill -- Visit the pixels connected to (r, c) in the order in
-//     which the fills below once recursed into them: the eight neighbours
-//     of a claimed pixel from top left to bottom right, each before the
-//     next neighbour, never stepping above row 0 or left of column 0.
-//     visit() claims a pixel and returns true, or returns false.  The
-//     stack is kept on the heap: recursing once per pixel overflows the
-//     smaller stacks of threads other than a process's main one, as those
-//     of a browser's workers.
-//
-
-template <class Visit>
-static void depthFirstFill(ulongint r, ulongint c, Visit visit) {
-	static const int dr[8] = { -1, -1, -1,  0,  0,  1,  1,  1 };
-	static const int dc[8] = { -1,  0,  1, -1,  1, -1,  0,  1 };
-	struct Frame { ulongint r; ulongint c; int next; };
-	if (!visit(r, c)) {
-		return;
-	}
-	std::vector<Frame> stack(1, Frame{r, c, 0});
-	while (!stack.empty()) {
-		Frame& top = stack.back();
-		if (top.next == 8) {
-			stack.pop_back();
-			continue;
-		}
-		int k = top.next++;
-		if ((dr[k] < 0 && top.r == 0) || (dc[k] < 0 && top.c == 0)) {
-			continue;
-		}
-		ulongint nr = top.r + dr[k];
-		ulongint nc = top.c + dc[k];
-		if (visit(nr, nc)) {
-			stack.push_back(Frame{nr, nc, 0});
-		}
-	}
-}
-
-
-
-//////////////////////////////
-//
 // RollImage::fillHoleSimple --
 //
 
@@ -2477,7 +2462,7 @@ void RollImage::getRawMargins(void) {
 	int startcol = 5; // starting a little off of the margin due to digital noise
 	                  // the second and third columns.
 	for (ulongint r=0; r<rows; r++) {
-		std::vector<ucharint>& rowdata = pixelType.at(r);
+		auto rowdata = pixelType.at(r);
 		leftMarginIndex[r] = 0;
 		for (ulongint c=startcol; c<cols; c++) {
 			if (rowdata.at(c) == PIX_PAPER) {
@@ -2491,7 +2476,7 @@ void RollImage::getRawMargins(void) {
 	}
 
 	for (ulongint r=0; r<rows; r++) {
-		std::vector<ucharint>& rowdata = pixelType.at(r);
+		auto rowdata = pixelType.at(r);
 		rightMarginIndex[r] = 0;
 		for (int c=cols-1-startcol; c>=0; c--) {
 			if (rowdata.at(c) == PIX_PAPER) {
@@ -2518,8 +2503,8 @@ void RollImage::waterfallDownMargins(void) {
 	int cols = (int)getCols();
 
 	for (ulongint r=0; r<rows-1; r++) {
-		std::vector<ucharint>& row1 = pixelType[r];
-		std::vector<ucharint>& row2 = pixelType[r+1];
+		auto row1 = pixelType[r];
+		auto row2 = pixelType[r+1];
 		for (int c=0; c<cols; c++) {
 			if (row1[c] != PIX_MARGIN) {
 				continue;
@@ -2553,8 +2538,8 @@ void RollImage::waterfallUpMargins(void) {
 	ulongint cols = getCols();
 
 	for (ulongint r=rows-1; r>0; r--) {
-		std::vector<ucharint>& row1 = pixelType.at(r);
-		std::vector<ucharint>& row2 = pixelType.at(r-1);
+		auto row1 = pixelType.at(r);
+		auto row2 = pixelType.at(r-1);
 		for (ulongint c=0; c<cols; c++) {
 			if (row1.at(c) != PIX_MARGIN) {
 				continue;
@@ -3083,7 +3068,7 @@ void RollImage::analyzeHardMargins(ulongint leaderBoundary) {
 	ulongint endboundary = 1000;
 
 	ulongint minpos = leftMarginIndex[leaderBoundary];
-	ulongint rows = pixelType.size();
+	ulongint rows = pixelType.rows();
 	for (ulongint r=leaderBoundary+1; r<rows-endboundary; r++) {
 		if ((ulongint)leftMarginIndex[r] < minpos) {
 			minpos = leftMarginIndex[r];
@@ -3109,7 +3094,7 @@ void RollImage::analyzeHardMargins(ulongint leaderBoundary) {
 	setHardMarginRightIndex(maxpos);
 
 	for (ulongint r=leaderBoundary; r<rows; r++) {
-		ulongint cols = pixelType[r].size();
+		ulongint cols = pixelType.cols();
 		for (ulongint c=maxpos; c<cols; c++) {
 			if (pixelType[r][c] == PIX_MARGIN) {
 				pixelType[r][c] = PIX_HARDMARGIN;
@@ -4099,8 +4084,7 @@ void RollImage::addDriftInfoToHoles(void) {
 //
 
 std::string RollImage::getDataMD5Sum(void) {
-	CheckSum checksum;
-	return checksum.getMD5Sum(monochrome);
+	return m_greenDigest.hex();
 }
 
 

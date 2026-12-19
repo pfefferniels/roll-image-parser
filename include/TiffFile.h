@@ -36,7 +36,14 @@ class TiffFile : public std::fstream, public TiffHeader {
 		ushortint   readLittleEndian2ByteUInt   (void);
 		std::string readString                  (ulongint count);
 		ucharint    read1UByte                  (void);
-		void        getImageGreenChannel        (std::vector<std::vector<ucharint> >& image);
+
+		// Reads the green value of each pixel in row `row`, getCols() of
+		// them, into `green`: the green sample of an RGB pixel, the only
+		// sample of a monochrome one.  Precondition: row < getRows(), and
+		// `green` has room for getCols() values.  Throws
+		// std::runtime_error if the file cannot be read.
+		// Complexity: O(getCols()).
+		void        readGreenRow                (ulongint row, ucharint* green);
 		bool        goToPixelIndex              (ulonglongint pindex);
 		bool        goToRowColumnIndex          (ulongint rowindex, ulongint colindex);
 		std::string getFilename                 (void);
@@ -47,6 +54,7 @@ class TiffFile : public std::fstream, public TiffHeader {
 
 	private:
 		std::string m_filename;
+		std::vector<ucharint> m_rowBuffer;
 		// std::fstream m_input;
 
 };

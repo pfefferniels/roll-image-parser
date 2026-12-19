@@ -25,28 +25,24 @@ int main(int argc, char** argv) {
 		exit(1);
 	}
 
-	RollImage roll;
-	if (!roll.open(argv[1])) {
+	TiffFile tiff;
+	if (!tiff.open(argv[1])) {
 		cerr << "Input filename " << argv[1] << " cannot be opened" << endl;
 		exit(1);
 	}
 
-	int threshold = 249;
-
-	roll.setDebugOn();
-	roll.setWarningOn();
-	roll.loadGreenChannel(threshold);
-
-	int rows = roll.getRows();
-	int cols = roll.getCols();
+	ulongint rows = tiff.getRows();
+	ulongint cols = tiff.getCols();
 
 	cout << "P2" << endl;
 	cout << cols << " " << rows << endl;
 	cout << 255 << endl;
 
-	for (int r=0; r<(int)rows; r++) {
-		for (int c=0; c<(int)cols; c++) {
-			cout << (int)roll.monochrome.at(r).at(c);
+	std::vector<ucharint> green(cols);
+	for (ulongint r=0; r<rows; r++) {
+		tiff.readGreenRow(r, green.data());
+		for (ulongint c=0; c<cols; c++) {
+			cout << (int)green[c];
 			if (c < cols - 1) {
 				cout << ' ';
 			}
