@@ -7,11 +7,14 @@
 //
 // Use: rip_begin, then rip_load_row for each row from 0 on, having written
 // its green values where rip_begin pointed, then rip_analyse, then rip_end.
+// rip_take_holes says, while the rows come in, which holes are complete.
 // A function that fails returns null and leaves the reason with rip_error.
 // One image at a time.
 //
 
 #include "RollImage.h"
+#include "HoleStream.h"
+#include "JsonWriter.h"
 
 #include <emscripten/emscripten.h>
 
@@ -26,6 +29,9 @@ using namespace rip;
 namespace {
 
 std::unique_ptr<RollImage> roll;
+std::unique_ptr<HoleStream> stream;   // the holes as the rows come in
+ulongint imageRows = 0;
+std::string taken;                    // the holes last taken, as JSON
 std::vector<ucharint> row;     // where the caller writes a row
 std::string analysis;          // the last analysis
 std::string error;             // why the last call failed
@@ -61,6 +67,8 @@ ucharint* rip_begin(unsigned rows, unsigned cols, int threshold) {
 	try {
 		roll.reset();
 		roll.reset(new RollImage);
+		stream.reset(new HoleStream(cols, threshold));
+		imageRows = rows;
 		row.assign(cols, 0);
 		roll->beginGreenChannel(rows, cols, threshold);
 		return row.data();
@@ -82,6 +90,10 @@ int rip_load_row(unsigned index) {
 	try {
 		if (!roll) { throw std::logic_error("no image begun"); }
 		roll->loadGreenRow(index, row.data());
+		stream->addRow(row.data());
+		if (index + 1 == imageRows) {
+			stream->finish();
+		}
 		return 1;
 	} catch (const std::exception& e) {
 		error = e.what();
@@ -118,6 +130,34 @@ const char* rip_analyse(int rollType, double aspect, double dpi) {
 	}
 }
 
+//
+// rip_take_holes -- The holes completed by the rows loaded since the last
+//     call, as HoleStream finds them, as a JSON array of objects with row,
+//     column, length, width and area.  A first sight of the holes: the
+//     analysis decides.  The text lasts until the next call.
+//
+
+EMSCRIPTEN_KEEPALIVE
+const char* rip_take_holes(void) {
+	std::ostringstream out;
+	JsonWriter json(out);
+	json.beginArray();
+	if (stream) {
+		for (const HoleBox& hole : stream->take()) {
+			json.beginObject()
+				.key("row").value(hole.row)
+				.key("column").value(hole.column)
+				.key("length").value(hole.length)
+				.key("width").value(hole.width)
+				.key("area").value(hole.area)
+				.endObject();
+		}
+	}
+	json.endArray();
+	taken = out.str();
+	return taken.c_str();
+}
+
 // Why the last call that failed did.
 EMSCRIPTEN_KEEPALIVE
 const char* rip_error(void) {
@@ -128,6 +168,8 @@ const char* rip_error(void) {
 EMSCRIPTEN_KEEPALIVE
 void rip_end(void) {
 	roll.reset();
+	stream.reset();
+	std::string().swap(taken);
 	std::vector<ucharint>().swap(row);
 	std::string().swap(analysis);
 }
