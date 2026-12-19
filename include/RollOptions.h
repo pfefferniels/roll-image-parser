@@ -31,6 +31,11 @@ class RollOptions {
 		void     setMinTrackerEdge            (double value);
 		double   getMaxHoleTrackerWidth       (void);
 		void     setMaxHoleTrackerWidth       (double value);
+		// The resolution of the scan along the roll, in pixels an inch, that
+		// the analysis reports.  Its own measures are set for scans of about
+		// 300, whatever this says.  Stanford's scanner gives 300.25.
+		double   getLengthDpi                 (void) const;
+		void     setLengthDpi                 (double value);
 		double   getAspectRatioThreshold      (void);
 		void     setAspectRatioThreshold      (double value);
 		double   getMajorAxisCutoff           (void);
@@ -51,6 +56,7 @@ class RollOptions {
 		std::string getRollType               (void);
 		void     setRollTypeRedWelte          (void);
 		void     setRollTypeGreenWelte        (void);
+		void     setRollTypeLicensee          (void);
 		void     setRollType65Note            (void);
 		void     setRollType88Note            (void);
 
@@ -147,6 +153,8 @@ class RollOptions {
 
 		// Bridging factor to merge adjacent holes:
 		double m_bridgeFactor  = 1.37;
+
+		double m_lengthDpi     = 300.25;
 
 		// m_threshold: brightness threshold (0-255) for separation of paper and non-paper.
 		int m_threshold        = 249;

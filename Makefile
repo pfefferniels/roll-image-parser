@@ -90,7 +90,7 @@ OBJS += $(notdir $(patsubst %.cpp,%.o,$(wildcard $(SRCDIR)/[A-Z]*.cpp)))
 OBJS += $(notdir $(patsubst %.cpp,%.o,$(wildcard $(EXTERNALSRC)/[A-Z]*.cpp)))
 
 # targets which don't actually refer to files
-.PHONY: examples myprograms src include dynamic tools
+.PHONY: examples myprograms src include dynamic tools test
 
 
 ###########################################################################
@@ -103,6 +103,15 @@ lib: makedirs $(OBJS)
 	@-rm -f $(LIBDIR)/$(LIBFILE)
 	@$(AR) r $(LIBDIR)/$(LIBFILE) $(addprefix $(OBJDIR)/, $(OBJS))
 	@$(RANLIB) $(LIBDIR)/$(LIBFILE)
+
+
+# The unit tests in tests/, run against the library.
+test: library
+	@-mkdir -p $(BINDIR)
+	@echo [CC] tests
+	@$(COMPILER) -std=c++14 $(FLAG) -O1 -g -Wall -I$(INCDIR) $(EXTERNALINC) -Itests \
+		-o $(BINDIR)/tests tests/*.cpp -L$(LIBDIR) -lpianoroll
+	@$(BINDIR)/tests
 
 
 tool: tools

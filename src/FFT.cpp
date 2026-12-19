@@ -12,6 +12,7 @@
 
 
 #include "FFT.h"
+#include "Fail.h"
 
 #ifndef DONOTUSEFFT
 
@@ -45,9 +46,7 @@ void FFT(std::vector<mycomplex>& output, std::vector<mycomplex>& input) {
    int N = input.size();
 
    if (!isPowerOfTwo(N)) {
-      std::cerr << "You can only take the FFT of a block with length being"
-           << " a power of 2.\nRequested transform length: " << N << std::endl;
-      exit(1);
+      rip::fail("The FFT takes a block whose length is a power of 2, not ", N, ".");
    }
 
    output = input;

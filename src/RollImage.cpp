@@ -11,11 +11,14 @@
 //
 
 #include "RollImage.h"
+#include "DepthFirstFill.h"
+#include "Fail.h"
 #include "HoleInfo.h"
 #include "ShiftInfo.h"
 #include "CheckSum.h"
 
 #include <algorithm>
+#include <numeric>
 #include <string>
 #include <cmath>
 
@@ -124,21 +127,46 @@ string RollImage::my_to_string(int value) {
 //
 
 void RollImage::loadGreenChannel(int threshold) {
-	setThreshold(threshold);
 	ulongint rows = getRows();
 	ulongint cols = getCols();
-	this->getImageGreenChannel(monochrome);
-	pixelType.resize(rows);
+	beginGreenChannel(rows, cols, threshold);
+	std::vector<ucharint> green(cols);
 	for (ulongint r=0; r<rows; r++) {
-		pixelType[r].resize(getCols());
-		for (ulongint c=0; c<cols; c++) {
-			if (aboveThreshold(monochrome[r][c], getThreshold())) {
-				pixelType[r][c] = PIX_NONPAPER;
-			} else {
-				pixelType[r][c] = PIX_PAPER;
-			}
-		}
+		readGreenRow(r, green.data());
+		loadGreenRow(r, green.data());
 	}
+}
+
+
+
+//////////////////////////////
+//
+// RollImage::beginGreenChannel -- see RollImage.h.
+//
+
+void RollImage::beginGreenChannel(ulongint rows, ulongint cols, int threshold) {
+	setRows(rows);
+	setCols(cols);
+	setThreshold(threshold);
+	pixelType.assign(rows, cols, PIX_PAPER);
+	m_greenDigest = MD5Digest();
+}
+
+
+
+//////////////////////////////
+//
+// RollImage::loadGreenRow -- see RollImage.h.
+//
+
+void RollImage::loadGreenRow(ulongint row, const ucharint* green) {
+	auto types = pixelType[row];
+	int threshold = getThreshold();
+	// What is at least as bright as the threshold is light through the paper.
+	for (ulongint c=0; c<types.size(); c++) {
+		types[c] = aboveThreshold(green[c], threshold) ? PIX_NONPAPER : PIX_PAPER;
+	}
+	m_greenDigest.append(green, types.size());
 }
 
 
@@ -154,6 +182,11 @@ void RollImage::analyze(void) {
 	start_time = std::chrono::system_clock::now();
 #endif
 
+	// The margins are read over the first and the last thousand rows.
+	if (getRows() < 2000) {
+		rip::fail("The image is ", getRows(), " rows long, too short for a roll: the parser needs 2000 at least.");
+	}
+
 	if (m_debug) { cerr << "STEP 1: analyzeBasicMargins" << endl; }
 	analyzeBasicMargins();
 	if (m_debug) { cerr << "STEP 2: analyzeLeaders" << endl; }
@@ -164,6 +197,9 @@ void RollImage::analyze(void) {
 	generateDriftCorrection(0.01);
 	if (m_debug) { cerr << "STEP 5: analyzeHoles" << endl; }
 	analyzeHoles();
+	if (std::none_of(holes.begin(), holes.end(), [](HoleInfo* hole) { return hole->isMusicHole(); })) {
+		rip::fail("No holes found on the paper: either the image is no roll, or the threshold (", getThreshold(), ") is set wrong.");
+	}
 	if (m_debug) { cerr << "STEP 6: analyzeTears" << endl; }
 	analyzeTears();
 	if (m_debug) { cerr << "STEP 7: analyzeShifts" << endl; }
@@ -203,6 +239,7 @@ void RollImage::analyze(void) {
 	groupHoles();
 	if (m_debug) { cerr << "STEP 23: analyzeSnakeBites" << endl; }
 	analyzeSnakeBites();
+	warnAboutBentTrackerGrid();
 	if (m_debug) { cerr << "STEP 24: FINSHED WITH ANALYSIS!" << endl; }
 
 #ifndef DONOTUSEFFT
@@ -950,6 +987,52 @@ void RollImage::analyzeHorizontalHolePosition() {
 
 //////////////////////////////
 //
+// RollImage::getTrackerGridResidual -- The largest distance, in tracker
+//     spacings, between an observed column of holes and the grid line it was
+//     assigned to.  A scan whose columns are straight fits to within about a
+//     tenth of a spacing.  At half a spacing a column falls between two grid
+//     lines and its holes are split across both, which reads an expression
+//     track as its neighbour; no choice of spacing and offset can repair that,
+//     because the columns themselves are not evenly spaced in the image.
+//
+
+double RollImage::getTrackerGridResidual(void) {
+	const int dustFloor = 5;  // holes below which a column group is not a track
+
+	auto furtherOffGrid = [&](double worst, const std::pair<double, int>& group) {
+		if (group.second < dustFloor) {
+			return worst;
+		}
+		double index = (group.first - holeOffset) / holeSeparation;
+		return std::max(worst, std::fabs(index - std::round(index)));
+	};
+
+	return std::accumulate(rawRowPositions.begin(), rawRowPositions.end(),
+			0.0, furtherOffGrid);
+}
+
+
+
+//////////////////////////////
+//
+// RollImage::warnAboutBentTrackerGrid --
+//
+
+void RollImage::warnAboutBentTrackerGrid(void) {
+	double residual = getTrackerGridResidual();
+	if (residual < 0.25) {
+		return;
+	}
+	cerr << "WARNING: hole columns sit up to " << residual << " tracker spacings"
+	     << " off the straight grid, so tracks near the paper edges are probably"
+	     << " read as their neighbours.  The image needs straightening across the"
+	     << " roll." << endl;
+}
+
+
+
+//////////////////////////////
+//
 // RollImage::assignMusicHoleIds --
 //
 
@@ -1051,7 +1134,7 @@ void RollImage::analyzeRawRowPositions(void) {
 	rrp.resize(0);
 
 	std::vector<int>& cch = correctedCentroidHistogram;
-	for (uint i=0; i<cch.size(); i++) {
+	for (ulongint i=0; i<cch.size(); i++) {
 		if (cch[i] == 0) {
 			continue;
 		}
@@ -1168,10 +1251,14 @@ void RollImage::analyzeTrackerBarSpacing(void) {
 	std::vector<mycomplex> spectrum;
 	int factor = 16;
 	std::vector<mycomplex> input(4096 * factor);
-	for (ulongint i=0; i<4096; i++) {
+	ulongint histogramsize = correctedCentroidHistogram.size();
+	if (histogramsize > 4096) {
+		histogramsize = 4096;
+	}
+	for (ulongint i=0; i<histogramsize; i++) {
 		input.at(i) = correctedCentroidHistogram.at(i);
 	}
-	for (ulongint i=4096; i<input.size(); i++) {
+	for (ulongint i=histogramsize; i<input.size(); i++) {
 		input.at(i) = 0.0;
 	}
 
@@ -1179,14 +1266,35 @@ void RollImage::analyzeTrackerBarSpacing(void) {
 
 	FFT(spectrum, input);
 
+	// The centroid histogram is a comb of narrow spikes, so its harmonics are
+	// about as strong as its fundamental, and a roll that uses only part of
+	// its tracks can easily make a harmonic the tallest peak.  The spacing is
+	// known within a narrow band before the transform is run, though: the
+	// paper is getAverageRollWidth() pixels wide and carries
+	// getExpectedTrackerHoleCount() tracks, inset from each edge by roughly
+	// one spacing.  Searching only that band picks out the fundamental.
+	ulongint lowbin  = 51;
+	ulongint highbin = spectrum.size()/4;
+	int trackerholes = getExpectedTrackerHoleCount();
+	double rollwidth = getAverageRollWidth();
+	if ((trackerholes > 0) && (rollwidth > 0.0)) {
+		double expected = rollwidth / (trackerholes + 2.0);
+		ulongint lo = (ulongint)(4096.0 * factor / (expected * 1.25));
+		ulongint hi = (ulongint)(4096.0 * factor / (expected * 0.75));
+		if ((hi > lo + 1) && (lo > lowbin) && (hi < highbin)) {
+			lowbin  = lo;
+			highbin = hi;
+		}
+	}
+
 	vector<double> magnitudeSpectrum(spectrum.size());
-	int maxmagi = factor*2;
+	ulongint maxmagi = lowbin;
 	for (ulongint i=0 ;i<spectrum.size(); i++) {
 		magnitudeSpectrum.at(i) = std::abs(spectrum.at(i));
-		if (i <= 50) {
+		if (i < lowbin) {
 			continue;
 		}
-		if (i > spectrum.size()/4) {
+		if (i > highbin) {
 			continue;
 		}
 		if (magnitudeSpectrum.at(i) > magnitudeSpectrum.at(maxmagi)) {
@@ -2185,41 +2293,24 @@ void RollImage::extractHole(ulongint row, ulongint col) {
 //
 
 void RollImage::fillHoleSimple(ulongint r, ulongint c, int target, int type, int& counter) {
-	counter++;
-	if (counter > getMaxHoleCount()) {
-		// cerr << "CLEARING TOO LARGE A HOLE!" << endl;
-		return;
-	}
-	if (r >= getRows()) {
-		return;
-	}
-	if (c >= getCols()) {
-		return;
-	}
-	if (pixelType.at(r).at(c) != target) {
-		return;
-	} else {
+	depthFirstFill(r, c, [&](ulongint r, ulongint c) {
+		counter++;
+		if (counter > getMaxHoleCount()) {
+			// cerr << "CLEARING TOO LARGE A HOLE!" << endl;
+			return false;
+		}
+		if (r >= getRows()) {
+			return false;
+		}
+		if (c >= getCols()) {
+			return false;
+		}
+		if (pixelType.at(r).at(c) != target) {
+			return false;
+		}
 		pixelType.at(r).at(c) = type;
-	}
-	if ((r > 0) && (c > 0)) {
-		fillHoleSimple(r-1, c-1, target, type, counter);
-	}
-	if (r > 0) {
-		fillHoleSimple(r-1, c  , target, type, counter);
-	}
-	if (r > 0) {
-		fillHoleSimple(r-1, c+1, target, type, counter);
-	}
-	if (c > 0) {
-		fillHoleSimple(r  , c-1, target, type, counter);
-	}
-	fillHoleSimple(r  , c+1, target, type, counter);
-	if (c > 0) {
-		fillHoleSimple(r+1, c-1, target, type, counter);
-	}
-	fillHoleSimple(r+1, c  , target, type, counter);
-	fillHoleSimple(r+1, c+1, target, type, counter);
-
+		return true;
+	});
 }
 
 
@@ -2230,57 +2321,43 @@ void RollImage::fillHoleSimple(ulongint r, ulongint c, int target, int type, int
 //
 
 void RollImage::fillHoleInfo(HoleInfo& hi, ulongint r, ulongint c, int& counter) {
-	counter++;
-	if (counter > 300000) {
-		cerr << "HOLE TOO BIG " << endl;
-		return;
-	}
+	depthFirstFill(r, c, [&](ulongint r, ulongint c) {
+		counter++;
+		if (counter > 300000) {
+			cerr << "HOLE TOO BIG " << endl;
+			return false;
+		}
 
-	if (r >= getRows()) {
-		return;
-	}
-	if (c >= getCols()) {
-		return;
-	}
+		if (r >= getRows()) {
+			return false;
+		}
+		if (c >= getCols()) {
+			return false;
+		}
 
-	if (pixelType.at(r).at(c) != PIX_NONPAPER) {
-		return;
-	} else {
-		pixelType.at(r).at(c) = PIX_HOLE;
-	}
-	if (r < hi.origin.first) {
-		hi.origin.first = r;
-	}
-	if (c < hi.origin.second) {
-		hi.origin.second = c;
-	}
-	if (r > hi.width.first) {
-		hi.width.first = r;
-	}
-	if (c > hi.width.second) {
-		hi.width.second = c;
-	}
-	hi.area++;
-	hi.centroid.first  += r;
-	// hi.centroid.second += c + driftCorrection[r];
-	hi.centroid.second += c;
-
-	if ((r > 0) && (c > 0)) {
-		fillHoleInfo(hi, r-1, c-1, counter);
-	}
-	if (r > 0) {
-		fillHoleInfo(hi, r-1, c  , counter);
-		fillHoleInfo(hi, r-1, c+1, counter);
-	}
-	if (c > 0) {
-		fillHoleInfo(hi, r  , c-1, counter);
-	}
-	fillHoleInfo(hi, r  , c+1, counter);
-	if (c > 0) {
-		fillHoleInfo(hi, r+1, c-1, counter);
-	}
-	fillHoleInfo(hi, r+1, c  , counter);
-	fillHoleInfo(hi, r+1, c+1, counter);
+		if (pixelType.at(r).at(c) != PIX_NONPAPER) {
+			return false;
+		} else {
+			pixelType.at(r).at(c) = PIX_HOLE;
+		}
+		if (r < hi.origin.first) {
+			hi.origin.first = r;
+		}
+		if (c < hi.origin.second) {
+			hi.origin.second = c;
+		}
+		if (r > hi.width.first) {
+			hi.width.first = r;
+		}
+		if (c > hi.width.second) {
+			hi.width.second = c;
+		}
+		hi.area++;
+		hi.centroid.first  += r;
+		// hi.centroid.second += c + driftCorrection[r];
+		hi.centroid.second += c;
+		return true;
+	});
 }
 
 
@@ -2291,72 +2368,58 @@ void RollImage::fillHoleInfo(HoleInfo& hi, ulongint r, ulongint c, int& counter)
 //
 
 void RollImage::fillTearInfo(TearInfo& ti, ulongint r, ulongint c, int& counter) {
-	counter++;
-	if (counter > getMaxTearFill()) {
-		cerr << "ERROR TEAR TOO LARGE" << endl;
-		return;
-	}
+	depthFirstFill(r, c, [&](ulongint r, ulongint c) {
+		counter++;
+		if (counter > getMaxTearFill()) {
+			cerr << "ERROR TEAR TOO LARGE" << endl;
+			return false;
+		}
 
-	if (r >= getRows()) {
-		return;
-	}
-	if (c >= getCols()) {
-		return;
-	}
+		if (r >= getRows()) {
+			return false;
+		}
+		if (c >= getCols()) {
+			return false;
+		}
 
-	if (pixelType.at(r).at(c)== PIX_NONPAPER) {
-		pixelType.at(r).at(c) = PIX_TEAR;
-	} else if (pixelType.at(r).at(c) == PIX_MARGIN) {
-		pixelType.at(r).at(c) = PIX_TEAR;
-	} else {
-		return;
-	}
+		if (pixelType.at(r).at(c)== PIX_NONPAPER) {
+			pixelType.at(r).at(c) = PIX_TEAR;
+		} else if (pixelType.at(r).at(c) == PIX_MARGIN) {
+			pixelType.at(r).at(c) = PIX_TEAR;
+		} else {
+			return false;
+		}
 
-	if (ti.origin.first == 0) {
-		ti.origin.first = r;
-	} else if (r < ti.origin.first) {
-		ti.origin.first = r;
-	}
+		if (ti.origin.first == 0) {
+			ti.origin.first = r;
+		} else if (r < ti.origin.first) {
+			ti.origin.first = r;
+		}
 
-	if (ti.origin.second == 0) {
-		ti.origin.second = c;
-	} else if (c < ti.origin.second) {
-		ti.origin.second = c;
-	}
+		if (ti.origin.second == 0) {
+			ti.origin.second = c;
+		} else if (c < ti.origin.second) {
+			ti.origin.second = c;
+		}
 
-	if (ti.width.first == 0) {
-		ti.width.first = r;
-	} else if (r > ti.width.first) {
-		ti.width.first = r;
-	}
+		if (ti.width.first == 0) {
+			ti.width.first = r;
+		} else if (r > ti.width.first) {
+			ti.width.first = r;
+		}
 
-	if (ti.width.second == 0) {
-		ti.width.second = c;
-	} else if (c > ti.width.second) {
-		ti.width.second = c;
-	}
+		if (ti.width.second == 0) {
+			ti.width.second = c;
+		} else if (c > ti.width.second) {
+			ti.width.second = c;
+		}
 
-	ti.area++;
-	ti.centroid.first  += r;
-	// ti.centroid.second += c + driftCorrection[r];
-	ti.centroid.second += c ;
-
-	if ((c > 0) && (r > 0)) {
-		fillTearInfo(ti, r-1, c-1, counter);
-	}
-	if (r > 0) {
-		fillTearInfo(ti, r-1, c  , counter);
-		fillTearInfo(ti, r-1, c+1, counter);
-	}
-	if (c > 0) {
-		fillTearInfo(ti, r  , c-1, counter);
-	}
-	fillTearInfo(ti, r  , c+1, counter);
-	if (c > 0) {
-		fillTearInfo(ti, r+1, c-1, counter);
-	}
-	fillTearInfo(ti, r+1, c  , counter);
-	fillTearInfo(ti, r+1, c+1, counter);
+		ti.area++;
+		ti.centroid.first  += r;
+		// ti.centroid.second += c + driftCorrection[r];
+		ti.centroid.second += c ;
+		return true;
+	});
 }
 
 
@@ -2408,7 +2471,7 @@ void RollImage::getRawMargins(void) {
 	int startcol = 5; // starting a little off of the margin due to digital noise
 	                  // the second and third columns.
 	for (ulongint r=0; r<rows; r++) {
-		std::vector<ucharint>& rowdata = pixelType.at(r);
+		auto rowdata = pixelType.at(r);
 		leftMarginIndex[r] = 0;
 		for (ulongint c=startcol; c<cols; c++) {
 			if (rowdata.at(c) == PIX_PAPER) {
@@ -2422,7 +2485,7 @@ void RollImage::getRawMargins(void) {
 	}
 
 	for (ulongint r=0; r<rows; r++) {
-		std::vector<ucharint>& rowdata = pixelType.at(r);
+		auto rowdata = pixelType.at(r);
 		rightMarginIndex[r] = 0;
 		for (int c=cols-1-startcol; c>=0; c--) {
 			if (rowdata.at(c) == PIX_PAPER) {
@@ -2449,8 +2512,8 @@ void RollImage::waterfallDownMargins(void) {
 	int cols = (int)getCols();
 
 	for (ulongint r=0; r<rows-1; r++) {
-		std::vector<ucharint>& row1 = pixelType[r];
-		std::vector<ucharint>& row2 = pixelType[r+1];
+		auto row1 = pixelType[r];
+		auto row2 = pixelType[r+1];
 		for (int c=0; c<cols; c++) {
 			if (row1[c] != PIX_MARGIN) {
 				continue;
@@ -2484,8 +2547,8 @@ void RollImage::waterfallUpMargins(void) {
 	ulongint cols = getCols();
 
 	for (ulongint r=rows-1; r>0; r--) {
-		std::vector<ucharint>& row1 = pixelType.at(r);
-		std::vector<ucharint>& row2 = pixelType.at(r-1);
+		auto row1 = pixelType.at(r);
+		auto row2 = pixelType.at(r-1);
 		for (ulongint c=0; c<cols; c++) {
 			if (row1.at(c) != PIX_MARGIN) {
 				continue;
@@ -2513,29 +2576,27 @@ void RollImage::waterfallUpMargins(void) {
 // RollImage::waterfallRightMargins -- Fill in margin areas that are blocked
 //     from up/down by dust by going right from the left side of the image.
 //     This function is needed to go around fingerprints to avoid spurious
-//     hole detection on the edges of the roll.
+//     hole detection on the edges of the roll.  Each row is filled on its
+//     own, so the image is walked a row at a time.
 //
 
 void RollImage::waterfallRightMargins(void) {
 	ulongint rows = getRows();
 	ulongint cols = getCols();
 
-	for (ulongint c=0; c<cols-1; c++) {
-		for (ulongint r=0; r<rows; r++) {
-			if (pixelType.at(r).at(c) != PIX_MARGIN) {
+	for (ulongint r=0; r<rows; r++) {
+		auto row = pixelType[r];
+		for (ulongint c=0; c+1<cols; c++) {
+			if (row[c] != PIX_MARGIN || row[c+1] == PIX_PAPER) {
 				continue;
 			}
-			if (pixelType.at(r).at(c+1) != PIX_PAPER) {
-				pixelType.at(r).at(c+1) = PIX_MARGIN;
-				if (c < cols/2) {
-					if (c+1 > (ulongint)leftMarginIndex.at(r)) {
-						leftMarginIndex.at(r) = c+1;
-					}
-				} else {
-					if (c+1 < (ulongint)rightMarginIndex.at(r)) {
-						rightMarginIndex.at(r-1) = c+1;
-					}
+			row[c+1] = PIX_MARGIN;
+			if (c < cols/2) {
+				if (c+1 > (ulongint)leftMarginIndex[r]) {
+					leftMarginIndex[r] = c+1;
 				}
+			} else if (c+1 < (ulongint)rightMarginIndex[r]) {
+				rightMarginIndex[r] = c+1;
 			}
 		}
 	}
@@ -2548,29 +2609,27 @@ void RollImage::waterfallRightMargins(void) {
 // RollImage::waterfallLeftMargins -- Fill in margin areas that are blocked
 //     from up/down by dust by going left from the right side of the image.
 //     This function is needed to go around fingerprints to avoid spurious
-//     hole detection on the edges of the roll.
+//     hole detection on the edges of the roll.  Each row is filled on its
+//     own, so the image is walked a row at a time.
 //
 
 void RollImage::waterfallLeftMargins(void) {
 	ulongint rows = getRows();
 	ulongint cols = getCols();
 
-	for (ulongint c=cols-1; c>0; c--) {
-		for (ulongint r=0; r<rows; r++) {
-			if (pixelType.at(r).at(c) != PIX_MARGIN) {
+	for (ulongint r=0; r<rows; r++) {
+		auto row = pixelType[r];
+		for (ulongint c=cols-1; c>0; c--) {
+			if (row[c] != PIX_MARGIN || row[c-1] == PIX_PAPER) {
 				continue;
 			}
-			if (pixelType.at(r).at(c-1) != PIX_PAPER) {
-				pixelType.at(r).at(c-1) = PIX_MARGIN;
-				if (c < cols/2) {
-					if (c-1 > (ulongint)leftMarginIndex.at(r)) {
-						leftMarginIndex.at(r) = c-1;
-					}
-				} else {
-					if (c-1 < (ulongint)rightMarginIndex.at(r)) {
-						rightMarginIndex.at(r) = c-1;
-					}
+			row[c-1] = PIX_MARGIN;
+			if (c < cols/2) {
+				if (c-1 > (ulongint)leftMarginIndex[r]) {
+					leftMarginIndex[r] = c-1;
 				}
+			} else if (c-1 < (ulongint)rightMarginIndex[r]) {
+				rightMarginIndex[r] = c-1;
 			}
 		}
 	}
@@ -2608,11 +2667,14 @@ void RollImage::analyzeLeaders(void) {
 	// std::cerr << "botLeftAvg = "  << botLeftAvg << std::endl;
 	// std::cerr << "botRightAvg = " << botRightAvg << std::endl;
 
-	// as long as the left and right margins remain within a small
-	// threshold (5 pixels), assume that no roll leader is present.
+	// A leader is narrower paper, so it shows in the width between the
+	// margins rather than in either margin on its own.  As long as that
+	// width holds to within a small threshold (5 pixels), assume that no
+	// roll leader is present.  Margins that move together leave the width
+	// alone: that is the roll tracking sideways as the transport takes up,
+	// which is not a leader and must not be read as one.
 	double threshold = 5.0;
-	if ((fabs(topLeftAvg - botLeftAvg) < threshold) &&
-			(fabs(topRightAvg - botRightAvg) < threshold)) {
+	if (fabs((topRightAvg - topLeftAvg) - (botRightAvg - botLeftAvg)) < threshold) {
 		setLeaderIndex(0);
 		setPreleaderIndex(0);
 		m_analyzedLeaders = true;
@@ -2624,17 +2686,9 @@ void RollImage::analyzeLeaders(void) {
 	} else if ((topLeftAvg < botLeftAvg) && (topRightAvg > botRightAvg)) {
 		// leader is on the bottom of the image, so don't continue processing
 		// eventually, perhaps reverse processing.
-		std::cerr << "Cannot deal with bottom leader" << std::endl;
-		exit(1);
+		rip::fail("The leader is at the bottom of the image; the parser reads a roll from its leader at the top.");
 	} else {
-		std::cerr << "Cannot find leader (deal with partial rolls later)." << std::endl;
-		std::cerr << "TOP LEFT SHOULD BE GREATER THAN BOTTOM LEFT:" << std::endl;
-		std::cerr << "   TOP    LEFT  AVERAGE " << topLeftAvg << std::endl;
-		std::cerr << "   BOTTOM LEFT  AVERAGE " << botLeftAvg << std::endl;
-		std::cerr << "TOP RIGHT SHOULD BE GREATER THAN BOTTOM RIGHT:" << std::endl;
-		std::cerr << "TOP    RIGHT AVERAGE " << topRightAvg << std::endl;
-		std::cerr << "BOTTOM RIGHT AVERAGE " << botRightAvg << std::endl;
-		exit(1);
+		rip::fail("No leader at the top of the image (margin averages: bass ", topLeftAvg, " at the top, ", botLeftAvg, " at the bottom; treble ", topRightAvg, " at the top, ", botRightAvg, " at the bottom): the parser does not read a partial roll.");
 	}
 
 	ulongint leftLeaderBoundary = 0;
@@ -2728,12 +2782,6 @@ ulongint RollImage::getBoundary(std::vector<int>& status) {
 
 	// make a guess at six inches if not found
 	return 6 * 300;
-
-	std::cerr << "COULD NOT FIND LEADER BOUNDARY" << std::endl;
-	std::cerr << "SEARCH LENGTH:\t" << status.size() << std::endl;
-	std::cerr << "WINDOW SIZE:\t" << windowsize*2+1 << endl;
-	exit(1);
-	return 0;
 }
 
 
@@ -3011,7 +3059,7 @@ void RollImage::analyzeHardMargins(ulongint leaderBoundary) {
 	ulongint endboundary = 1000;
 
 	ulongint minpos = leftMarginIndex[leaderBoundary];
-	ulongint rows = pixelType.size();
+	ulongint rows = pixelType.rows();
 	for (ulongint r=leaderBoundary+1; r<rows-endboundary; r++) {
 		if ((ulongint)leftMarginIndex[r] < minpos) {
 			minpos = leftMarginIndex[r];
@@ -3037,7 +3085,7 @@ void RollImage::analyzeHardMargins(ulongint leaderBoundary) {
 	setHardMarginRightIndex(maxpos);
 
 	for (ulongint r=leaderBoundary; r<rows; r++) {
-		ulongint cols = pixelType[r].size();
+		ulongint cols = pixelType.cols();
 		for (ulongint c=maxpos; c<cols; c++) {
 			if (pixelType[r][c] == PIX_MARGIN) {
 				pixelType[r][c] = PIX_HARDMARGIN;
@@ -4027,8 +4075,7 @@ void RollImage::addDriftInfoToHoles(void) {
 //
 
 std::string RollImage::getDataMD5Sum(void) {
-	CheckSum checksum;
-	return checksum.getMD5Sum(monochrome);
+	return m_greenDigest.hex();
 }
 
 
@@ -4238,8 +4285,20 @@ void RollImage::setMidiFileTempo(MidiFile& midifile) {
 		// TPQ is 6 times the tempo at 300 DPI, (so 591 = 6 * 98.5)
 		// 591 is for Red Welte tempo of 98.5 (~3 meters/minute).
 		midifile.setTPQ(591);
+	} else if (m_rollType == "welte-green") {
+		// 420 = 6 * 70, for the T-98's 7 feet/minute (~2.13 meters/minute).
+		// Phillips gives the green Welte that speed against nearly ten feet
+		// per minute for the red, and Welte's own Skala-Rolle 98 is calibrated
+		// at tempo 70.
+		midifile.setTPQ(420);
+	} else if (m_rollType == "welte-licensee") {
+		// No one figure belongs here.  Phillips (p. 181) says Licensee rolls
+		// play at a range of paper speeds, so the tempo is the roll's own and
+		// has to come from its printing or its scan header.  480 = 6 * 80 is
+		// the neutral placeholder, not a reading of the format.
+		midifile.setTPQ(6 * 80);
 	} else if (m_rollType == "88-note") {
-		midifile.setTPQ(6 * 60); 
+		midifile.setTPQ(6 * 60);
 	} else {
 		// set to a neutral guess tempo of 80 for now if unknown, this can be adjusted later.
 		midifile.setTPQ(6 * 80); 
@@ -4539,7 +4598,7 @@ void RollImage::insertRollImageProperties(MidiFile& midifile) {
 	midifile.addText(0, 0, ss.str()); ss.str("");
 	ss << "@THRESHOLD:\t\t"         << getThreshold()                << "";
 	midifile.addText(0, 0, ss.str()); ss.str("");
-	ss << "@LENGTH_DPI:\t\t"        << 300.25                        << "ppi";
+	ss << "@LENGTH_DPI:\t\t"        << getLengthDpi()                 << "ppi";
 	midifile.addText(0, 0, ss.str()); ss.str("");
 	ss << "@IMAGE_WIDTH:\t\t"       << getCols()                     << "px";
 	midifile.addText(0, 0, ss.str()); ss.str("");
@@ -4602,6 +4661,8 @@ void RollImage::insertRollImageProperties(MidiFile& midifile) {
 	ss << "@HOLE_SEPARATION:\t"     << holeSeparation                << "px";
 	midifile.addText(0, 0, ss.str()); ss.str("");
 	ss << "@HOLE_OFFSET:\t\t"       << holeOffset                    << "px";
+	midifile.addText(0, 0, ss.str()); ss.str("");
+	ss << "@TRACKER_GRID_RESIDUAL:\t" << getTrackerGridResidual()    << "";
 	midifile.addText(0, 0, ss.str()); ss.str("");
 	ss << "@TRACKER_HOLES:\t\t"     << trackerholes                  << "";
 	midifile.addText(0, 0, ss.str()); ss.str("");
@@ -4760,6 +4821,11 @@ std::ostream& RollImage::printRollImageProperties(std::ostream& out) {
 	out << "@@ \t\t\tbar hole spacings)." << std::endl;
 	out << "@@ HOLE_OFFSET:\t\t"       << "The offset of the tracker bar spacing pattern with respect to" << std::endl;
 	out << "@@ \t\t\tthe first column of the image." << std::endl;
+	out << "@@ TRACKER_GRID_RESIDUAL:" << "How far the furthest column of holes sits from the tracker" << std::endl;
+	out << "@@ \t\t\tbar spacing pattern, in units of HOLE_SEPARATION.  About 0.1 for a" << std::endl;
+	out << "@@ \t\t\tscan whose hole columns are evenly spaced.  Approaching 0.5 the" << std::endl;
+	out << "@@ \t\t\tcolumn falls between two tracker positions and its holes are split" << std::endl;
+	out << "@@ \t\t\tbetween them, which the image has to be straightened to fix." << std::endl;
 	out << "@@ TRACKER_HOLES:\t"       << "The (esitmated) number of tracker bar holes that reads this roll." << std::endl;
 	out << "@@ HOLE_SOFTWARE:\t"       << "The software that extracted the holes from the image." << std::endl;
 	out << "@@ SOFTWARE_DATE:\t"       << "The compiling date for the software that generates this file." << std::endl;
@@ -4777,7 +4843,7 @@ std::ostream& RollImage::printRollImageProperties(std::ostream& out) {
 	out << "@DRUID:\t\t\t"           << getDruid()                    << "\n";
 	out << "@ROLL_TYPE:\t\t"         << getRollType()                 << "\n";
 	out << "@THRESHOLD:\t\t"         << getThreshold()                << "\n";
-	out << "@LENGTH_DPI:\t\t"        << 300.25                        << "ppi\n";
+	out << "@LENGTH_DPI:\t\t"        << getLengthDpi()                 << "ppi\n";
 	out << "@IMAGE_WIDTH:\t\t"       << getCols()                     << "px\n";
 	out << "@IMAGE_LENGTH:\t\t"      << getRows()                     << "px\n";
 	out << "@ROLL_WIDTH:\t\t"        << averageRollWidth              << "px\n";
@@ -4809,6 +4875,7 @@ std::ostream& RollImage::printRollImageProperties(std::ostream& out) {
 	out << "@SHIFTS:\t\t"            << shifts.size()                 << "\n";
 	out << "@HOLE_SEPARATION:\t"     << holeSeparation                << "px\n";
 	out << "@HOLE_OFFSET:\t\t"       << holeOffset                    << "px\n";
+	out << "@TRACKER_GRID_RESIDUAL:\t" << getTrackerGridResidual()    << "\n";
 	out << "@TRACKER_HOLES:\t\t"     << trackerstring                 << "\n";
 	out << "@HOLE_SOFTWARE:\t\t"     << "https://github.com/pianoroll/roll-image-parser" << "\n";
 	out << "@SOFTWARE_DATE:\t\t"     << __DATE__ << " " << __TIME__ << endl;

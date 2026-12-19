@@ -29,6 +29,8 @@
 #include "ShiftInfo.h"
 #include "TearInfo.h"
 #include "RollOptions.h"
+#include "Raster.h"
+#include "CheckSum.h"
 
 #ifndef DONOTUSEFFT
    #include "MidiFile.h"
@@ -87,13 +89,44 @@ class RollImage : public TiffFile, public RollOptions {
 		                 RollImage                    (void);
 		                ~RollImage                    ();
 
+		// Loads the green channel of the open TIFF, row by row, as
+		// beginGreenChannel and loadGreenRow would.  Throws
+		// std::runtime_error if the file cannot be read.
+		// Complexity: O(getRows() × getCols()).
 		void	          loadGreenChannel              (int threshold);
+
+		// Begins an image of `rows` × `cols` pixels, whose green values
+		// are then given with loadGreenRow, one row at a time from the
+		// first; a pixel whose green value is at least `threshold` lies
+		// off the paper.  Complexity: O(rows × cols).
+		void            beginGreenChannel             (ulongint rows, ulongint cols, int threshold);
+
+		// Classifies the pixels of row `row` from their green values, the
+		// getCols() values at `green`.  Precondition: beginGreenChannel
+		// came first, and this is the next row, counting from 0.
+		// Complexity: O(getCols()).
+		void            loadGreenRow                  (ulongint row, const ucharint* green);
+		// analyze -- Finds the holes, tears and margins of the image.  Throws
+		// std::runtime_error where the image is no roll the parser can read:
+		// one shorter than 2000 rows, one without a leader at the top, one in
+		// which no holes are found.
 		void            analyze                       (void);
 		void            analyzeHoles                  (void);
 		void            mergePixelOverlay             (std::fstream& output);
 		void            markHoleBBs                   (void);
 		void            insertRollImageProperties     (MidiFile& midifile);
 		std::ostream&   printRollImageProperties      (std::ostream& out = std::cout);
+
+		// printHoleAnalysis -- Writes what analyze() found to `out` as one
+		// JSON object: the software, the date, the image and its dpi, the
+		// paper, the tracker grid, and the holes in three lists: `holes`,
+		// those read as music, in the order of the analysis; `setAside`,
+		// those the analysis took for punches at first and set aside, each
+		// with its reason; and `tears`, the edge tears on either side.
+		// Rows and columns are pixels of the image, counted from 0 at its
+		// top left.  Nothing of the analysis is changed.
+		// Precondition: analyze() has run.
+		std::ostream&   printHoleAnalysis             (std::ostream& out);
 		std::ostream&   printQualityReport            (std::ostream& out = std::cerr);
 		int             getHardMarginLeftWidth        (void);
 		int             getHardMarginRightWidth       (void);
@@ -117,6 +150,8 @@ class RollImage : public TiffFile, public RollOptions {
 		void            analyzeTrackerBarSpacing      (void);
 		void            analyzeTrackerBarPositions    (void);
 		void            analyzeHorizontalHolePosition (void);
+		double          getTrackerGridResidual        (void);
+		void            warnAboutBentTrackerGrid      (void);
 		void            markTrackerPositions          (bool showAll = false);
 		void            analyzeMidiKeyMapping         (void);
 		void            drawMajorAxes                 (void);
@@ -154,11 +189,7 @@ class RollImage : public TiffFile, public RollOptions {
 
 		// pixelType: a bitmask which contains enumerated types for the
 		// functions of pixels (the PIX_* defines above):
-		std::vector<std::vector<pixtype> > pixelType;
-
-		// monochrome: a monochrome version of the roll image (typically
-		// the green channel):
-		std::vector<std::vector<ucharint> >   monochrome;
+		Raster<pixtype> pixelType;
 
 		// leftMarginIndex: The row-by-row margin to the left roll edge:
 		std::vector<int>                  leftMarginIndex;
@@ -303,6 +334,9 @@ class RollImage : public TiffFile, public RollOptions {
 		string     my_to_string                (int value);
 
 	private:
+
+		// The MD5 digest of the green values given so far, row by row.
+		MD5Digest  m_greenDigest;
 
 //		bool       m_debug                     = false;
 //		bool       m_warning                   = false;

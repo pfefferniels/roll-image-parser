@@ -18,6 +18,9 @@
 
 #include "TiffFile.h"
 
+#include <stdexcept>
+#include <string>
+
 
 using namespace std;
 
@@ -165,23 +168,22 @@ bool TiffFile::goToRowColumnIndex(ulongint rowindex, ulongint colindex) {
 
 //////////////////////////////
 //
-// TiffFile::getImageGreenChannel --
+// TiffFile::readGreenRow -- see TiffFile.h.
 //
 
-void TiffFile::getImageGreenChannel(vector<vector<ucharint> >& image) {
-	this->goToPixelIndex((int)0);
-	ulongint rows = this->getRows();
+void TiffFile::readGreenRow(ulongint row, ucharint* green) {
 	ulongint cols = this->getCols();
-	vector<ucharint> pixel(3);
-	image.resize(rows);
-	for (ulongint r=0; r<rows; r++) {
-		image.at(r).resize(cols);
-		for (ulongint c=0; c<cols; c++) {
-			pixel[0] = this->read1UByte();  // red
-			pixel[1] = this->read1UByte();  // green
-			pixel[2] = this->read1UByte();  // blue
-			image.at(r).at(c) = pixel[1];
-		}
+	int samples = this->isMonochrome() ? 1 : 3;
+	m_rowBuffer.resize((size_t)cols * samples);
+	this->goToByteIndex(this->getDataOffset() + (ulonglongint)row * cols * samples);
+	this->read((char*)m_rowBuffer.data(), (std::streamsize)m_rowBuffer.size());
+	if (!*this) {
+		throw std::runtime_error("Cannot read row " + std::to_string(row) + " of " + m_filename);
+	}
+	// The green sample of each pixel, or its only one.
+	int green_sample = samples == 3 ? 1 : 0;
+	for (ulongint c=0; c<cols; c++) {
+		green[c] = m_rowBuffer[(size_t)c * samples + green_sample];
 	}
 }
 

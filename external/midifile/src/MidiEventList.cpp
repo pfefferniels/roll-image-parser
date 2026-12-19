@@ -14,6 +14,7 @@
 #include "MidiEventList.h"
 
 #include <vector>
+#include <cstdlib>
 #include <algorithm>
 #include <iterator>
 #include <utility>
