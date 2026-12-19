@@ -60,7 +60,7 @@ class HoleInfo {
 		int                       midikey;      // MIDI key number for note
 
 		void     clear            (void);
-		bool     isMusicHole      (void) { return m_type == 1 ? 1 : 0; }
+		bool     isMusicHole      (void) const { return m_type == 1; }
 		void     setNonHole       (void) { m_type = 0; }
 		std::ostream& printAton   (std::ostream& out = std::cout);
 		bool      isShifting      (void);

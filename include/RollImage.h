@@ -112,6 +112,17 @@ class RollImage : public TiffFile, public RollOptions {
 		void            markHoleBBs                   (void);
 		void            insertRollImageProperties     (MidiFile& midifile);
 		std::ostream&   printRollImageProperties      (std::ostream& out = std::cout);
+
+		// printHoleAnalysis -- Writes what analyze() found to `out` as one
+		// JSON object: the software, the date, the image and its dpi, the
+		// paper, the tracker grid, and the holes in three lists: `holes`,
+		// those read as music, in the order of the analysis; `setAside`,
+		// those the analysis took for punches at first and set aside, each
+		// with its reason; and `tears`, the edge tears on either side.
+		// Rows and columns are pixels of the image, counted from 0 at its
+		// top left.  Nothing of the analysis is changed.
+		// Precondition: analyze() has run.
+		std::ostream&   printHoleAnalysis             (std::ostream& out);
 		std::ostream&   printQualityReport            (std::ostream& out = std::cerr);
 		int             getHardMarginLeftWidth        (void);
 		int             getHardMarginRightWidth       (void);

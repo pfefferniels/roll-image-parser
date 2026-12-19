@@ -21,6 +21,7 @@
 //     --88       Assume a 88-note roll
 //     -t         Set the paper/hole brightness boundary (from 0-255, with 249 being the default).
 //     --aspect   Set the maximum hole width/length before it is read as a tear (default 1.25).
+//     --json     Write the analysis as JSON (see RollImage::printHoleAnalysis) rather than ATON.
 //
 
 #include "RollImage.h"
@@ -45,6 +46,7 @@ int main(int argc, char** argv) {
 	options.define("8|88|88-note|88-hole=b", "Assume 88-note roll");
 	options.define("t|threshold=i:249", "Brightness threshold for hole/paper separation");
 	options.define("aspect=d:1.25", "Maximum hole width/length before it is read as a tear");
+	options.define("json=b", "Write the analysis as JSON rather than ATON");
 	options.process(argc, argv);
 
 	if (options.getArgCount() != 1) {
@@ -90,7 +92,11 @@ int main(int argc, char** argv) {
 	roll.setWarningOn();
 	roll.loadGreenChannel(threshold);
 	roll.analyze();
-	roll.printRollImageProperties();
+	if (options.getBoolean("json")) {
+		roll.printHoleAnalysis(cout);
+	} else {
+		roll.printRollImageProperties();
+	}
 
 	return 0;
 }
