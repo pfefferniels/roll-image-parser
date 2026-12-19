@@ -11,6 +11,7 @@
 //
 
 #include "RollImage.h"
+#include "ByteScan.h"
 #include "DepthFirstFill.h"
 #include "Fail.h"
 #include "HoleInfo.h"
@@ -149,6 +150,7 @@ void RollImage::beginGreenChannel(ulongint rows, ulongint cols, int threshold) {
 	setCols(cols);
 	setThreshold(threshold);
 	pixelType.assign(rows, cols, PIX_PAPER);
+	m_notPaper.assign(rows, cols);
 	m_greenDigest = MD5Digest();
 }
 
@@ -161,11 +163,9 @@ void RollImage::beginGreenChannel(ulongint rows, ulongint cols, int threshold) {
 
 void RollImage::loadGreenRow(ulongint row, const ucharint* green) {
 	auto types = pixelType[row];
-	int threshold = getThreshold();
 	// What is at least as bright as the threshold is light through the paper.
-	for (ulongint c=0; c<types.size(); c++) {
-		types[c] = aboveThreshold(green[c], threshold) ? PIX_NONPAPER : PIX_PAPER;
-	}
+	static_assert(PIX_PAPER == 0 && PIX_NONPAPER == 1, "flagAtLeast writes 0 for paper and 1 for what is not");
+	flagAtLeast(green, types.size(), (ucharint)getThreshold(), types.begin());
 	m_greenDigest.append(green, types.size());
 }
 
@@ -202,6 +202,9 @@ void RollImage::analyze(void) {
 	}
 	if (m_debug) { cerr << "STEP 6: analyzeTears" << endl; }
 	analyzeTears();
+	// The steps that follow mark the paper itself: the map of what is not
+	// paper holds no longer, and whoever asks for it gets a new one.
+	m_notPaper.assign(0, 0);
 	if (m_debug) { cerr << "STEP 7: analyzeShifts" << endl; }
 	analyzeShifts();
 	if (m_debug) { cerr << "STEP 8: generateDriftCorrection" << endl; }
@@ -1338,20 +1341,21 @@ void RollImage::describeTears(void) {
 	ulongint rows = getRows();
 	ulongint cols = getCols();
 
+	// Few rows have a tear: each half row is searched for the next pixel of
+	// one.  Where a tear is found the search goes on from the column after
+	// it, in the row where the tear ends.
+	const BlockMap& notPaper = getNotPaper();
+
 	for (ulongint r=0; r<rows; r++) {
-		for (ulongint c=0; c<cols/2; c++) {
-			if (pixelType[r][c] != PIX_TEAR) {
-				continue;
-			}
+		for (ulongint c=notPaper.find(r, pixelType[r].begin(), 0, cols/2, PIX_TEAR); c<cols/2;
+				c=notPaper.find(r, pixelType[r].begin(), c+1, cols/2, PIX_TEAR)) {
 			r = processTearLeft(r, c);
 		}
 	}
 
 	for (ulongint r=0; r<rows; r++) {
-		for (ulongint c=cols/2; c<cols; c++) {
-			if (pixelType[r][c] != PIX_TEAR) {
-				continue;
-			}
+		for (ulongint c=notPaper.find(r, pixelType[r].begin(), cols/2, cols, PIX_TEAR); c<cols;
+				c=notPaper.find(r, pixelType[r].begin(), c+1, cols, PIX_TEAR)) {
 			r = processTearRight(r, c);
 		}
 	}
@@ -2224,14 +2228,24 @@ void RollImage::analyzeHoles(void) {
 	holes.clear();
 	holes.reserve(getMaxHoleCount() + 1024);
 
+	if ((startcol >= endcol) || (startrow >= endrow)) {
+		return;
+	}
+	const BlockMap& notPaper = getNotPaper();
+	// The columns between the hard margins, which lie within the image.
+	pixelType.at(startrow).at(startcol);
+	pixelType.at(endrow-1).at(endcol-1);
+
 	for (ulongint r=startrow; r<endrow; r++) {
-		for (int c=startcol; c<endcol; c++) {
-			if (pixelType.at(r).at(c) == PIX_NONPAPER) {
-				extractHole(r, c);
-				if ((int)holes.size() > getMaxHoleCount()) {
-					cerr << "Too many holes, giving up after " << getMaxHoleCount() << " holes." << endl;
-					return;
-				}
+		// Most of a row is paper or a hole found already: the search goes
+		// to the next pixel that is neither.  extractHole changes the row,
+		// but only what it has reached from the pixel it was given.
+		const pixtype* row = pixelType[r].begin();
+		for (int c=notPaper.find(r, row, startcol, endcol, PIX_NONPAPER); c<endcol; c=notPaper.find(r, row, c+1, endcol, PIX_NONPAPER)) {
+			extractHole(r, c);
+			if ((int)holes.size() > getMaxHoleCount()) {
+				cerr << "Too many holes, giving up after " << getMaxHoleCount() << " holes." << endl;
+				return;
 			}
 		}
 	}
@@ -2438,63 +2452,112 @@ void RollImage::analyzeAdvancedMargins(void) {
 
 //////////////////////////////
 //
-// RollImage::analyzeBasicMargins --
+// RollImage::getNotPaper -- The map of the blocks of each row that hold
+//     anything but paper, for the image as it is: one that takes every
+//     block for such, if analyzeBasicMargins has not looked at this image.
 //
 
-void RollImage::analyzeBasicMargins(void) {
-	getRawMargins();
-	waterfallDownMargins();
-	waterfallUpMargins();
-	waterfallLeftMargins();
-	waterfallRightMargins();
-
-	m_analyzedBasicMargins = true;
+const BlockMap& RollImage::getNotPaper(void) {
+	if (!m_notPaper.isOf(pixelType.rows(), pixelType.cols())) {
+		m_notPaper.assign(pixelType.rows(), pixelType.cols());
+	}
+	return m_notPaper;
 }
+
 
 
 //////////////////////////////
 //
-// RollImage::getRawMargins -- Identifies the pixel position of the
-//   left and right margins. The index value stored in the margins
-//   is the closest pixel in the margin to the paper, searched
-//   by moving horizontally from the edge of the image.  Dust will
-//   cause problems that are fixed later in waterfallDownMargins().
+// RollImage::analyzeBasicMargins -- Finds the margins beside the paper:
+//     what the raw margins reach from either side of each row, filled on
+//     downwards, upwards, to the left and to the right, each over the whole
+//     image before the next, to go around the dust that stops the raw
+//     margins short.
+//
+//     The image is walked twice rather than five times, a row at a time.
+//     Going down, a row's raw margins are found just before the fill
+//     downwards reaches it, which is the first thing to read or write the
+//     row.  Going up, a row is filled to the left and to the right once the
+//     fill upwards has read it: those two stay within the row, and the fill
+//     upwards does not come back to it.  Each pixel is given what the five
+//     walks would give it.
 //
 
-void RollImage::getRawMargins(void) {
+void RollImage::analyzeBasicMargins(void) {
 	ulongint rows = getRows();
 	ulongint cols = getCols();
 
 	leftMarginIndex.resize(rows);
 	rightMarginIndex.resize(rows);
 
-	int startcol = 5; // starting a little off of the margin due to digital noise
-	                  // the second and third columns.
+	// The rows and columns counted are those of the raster, or at() says
+	// which is not: the fills below do not ask again.
+	if ((rows > 0) && (cols > 0)) {
+		pixelType.at(rows-1).at(cols-1);
+	}
+
+	// Which blocks of each row hold anything but paper: noted as the walk
+	// down first reads a row.  Paper stays paper and the rest stays other
+	// than paper throughout the analysis, so that the searches for margin,
+	// hole and tear pass over the blocks of paper from here on.
+	m_notPaper.assign(pixelType.rows(), pixelType.cols());
+
 	for (ulongint r=0; r<rows; r++) {
-		auto rowdata = pixelType.at(r);
-		leftMarginIndex[r] = 0;
-		for (ulongint c=startcol; c<cols; c++) {
-			if (rowdata.at(c) == PIX_PAPER) {
-				leftMarginIndex[r] = c - 1;
-				break;
-			} else {
-				rowdata.at(c) = PIX_MARGIN;
-				leftMarginIndex[r] = c;
-			}
+		m_notPaper.mark(r, pixelType[r].begin());
+		getRawMargins(r);
+		if (r > 0) {
+			waterfallDownMargins(r-1);
 		}
 	}
 
-	for (ulongint r=0; r<rows; r++) {
-		auto rowdata = pixelType.at(r);
-		rightMarginIndex[r] = 0;
-		for (int c=cols-1-startcol; c>=0; c--) {
-			if (rowdata.at(c) == PIX_PAPER) {
-				rightMarginIndex[r] = c + 1;
-				break;
-			} else {
-				rowdata.at(c) = PIX_MARGIN;
-				rightMarginIndex[r] = c;
-			}
+	for (ulongint r=rows; r-- > 0; ) {
+		if (r > 0) {
+			waterfallUpMargins(r);
+		}
+		waterfallLeftMargins(r);
+		waterfallRightMargins(r);
+	}
+
+	m_analyzedBasicMargins = true;
+}
+
+
+
+//////////////////////////////
+//
+// RollImage::getRawMargins -- Identifies the pixel position of the
+//   left and right margins of row r. The index value stored in the margins
+//   is the closest pixel in the margin to the paper, searched
+//   by moving horizontally from the edge of the image.  Dust will
+//   cause problems that are fixed later in waterfallDownMargins().
+//
+
+void RollImage::getRawMargins(ulongint r) {
+	ulongint cols = getCols();
+
+	int startcol = 5; // starting a little off of the margin due to digital noise
+	                  // the second and third columns.
+	auto rowdata = pixelType.at(r);
+
+	leftMarginIndex[r] = 0;
+	for (ulongint c=startcol; c<cols; c++) {
+		if (rowdata.at(c) == PIX_PAPER) {
+			leftMarginIndex[r] = c - 1;
+			break;
+		} else {
+			rowdata.at(c) = PIX_MARGIN;
+			leftMarginIndex[r] = c;
+		}
+	}
+
+	rightMarginIndex[r] = 0;
+	for (int c=cols-1-startcol; c>=0; c--) {
+		if (rowdata.at(c) == PIX_PAPER) {
+			rightMarginIndex[r] = c + 1;
+			break;
+		} else {
+			rowdata.at(c) = PIX_MARGIN;
+			rightMarginIndex[r] = c;
 		}
 	}
 }
@@ -2504,20 +2567,19 @@ void RollImage::getRawMargins(void) {
 //////////////////////////////
 //
 // RollImage::waterfallDownMargins -- Fill in margin areas that are blocked
-//     from the left/right by dust.
+//     from the left/right by dust: what is margin in row r is margin in the
+//     row below it, where that is not paper.
 //
 
-void RollImage::waterfallDownMargins(void) {
-	ulongint rows = getRows();
+void RollImage::waterfallDownMargins(ulongint r) {
 	int cols = (int)getCols();
+	const pixtype* row1 = pixelType[r].begin();
+	pixtype* row2 = pixelType[r+1].begin();
 
-	for (ulongint r=0; r<rows-1; r++) {
-		auto row1 = pixelType[r];
-		auto row2 = pixelType[r+1];
-		for (int c=0; c<cols; c++) {
-			if (row1[c] != PIX_MARGIN) {
-				continue;
-			}
+	// Only what is margin in this row reaches the next, and most of a row
+	// is not: the search goes from one run of margin to the next.
+	for (int c=m_notPaper.find(r, row1, 0, cols, PIX_MARGIN); c<cols; c=m_notPaper.find(r, row1, c, cols, PIX_MARGIN)) {
+		for (; (c < cols) && (row1[c] == PIX_MARGIN); c++) {
 			if (row2[c] != PIX_PAPER) {
 				row2[c] = PIX_MARGIN;
 				if (c < cols/2) {
@@ -2539,29 +2601,30 @@ void RollImage::waterfallDownMargins(void) {
 //////////////////////////////
 //
 // RollImage::waterfallUpMargins -- Fill in margin areas that are blocked
-//     from the left/right by dust by going up from bottom of image.
+//     from the left/right by dust by going up from bottom of image: what is
+//     margin in row r is margin in the row above it, where that is not
+//     paper.
 //
 
-void RollImage::waterfallUpMargins(void) {
-	ulongint rows = getRows();
+void RollImage::waterfallUpMargins(ulongint r) {
 	ulongint cols = getCols();
+	const pixtype* row1 = pixelType[r].begin();
+	pixtype* row2 = pixelType[r-1].begin();
+	int& left = leftMarginIndex[r-1];
+	int& right = rightMarginIndex[r-1];
 
-	for (ulongint r=rows-1; r>0; r--) {
-		auto row1 = pixelType.at(r);
-		auto row2 = pixelType.at(r-1);
-		for (ulongint c=0; c<cols; c++) {
-			if (row1.at(c) != PIX_MARGIN) {
-				continue;
-			}
-			if (row2.at(c) != PIX_PAPER) {
-				row2.at(c) = PIX_MARGIN;
+	// As in waterfallDownMargins, from one run of margin to the next.
+	for (ulongint c=m_notPaper.find(r, row1, 0, cols, PIX_MARGIN); c<cols; c=m_notPaper.find(r, row1, c, cols, PIX_MARGIN)) {
+		for (; (c < cols) && (row1[c] == PIX_MARGIN); c++) {
+			if (row2[c] != PIX_PAPER) {
+				row2[c] = PIX_MARGIN;
 				if (c < cols/2) {
-					if (c > (ulongint)leftMarginIndex.at(r-1)) {
-						leftMarginIndex.at(r-1) = c;
+					if (c > (ulongint)left) {
+						left = c;
 					}
 				} else {
-					if (c < (ulongint)rightMarginIndex.at(r-1)) {
-						rightMarginIndex.at(r-1) = c;
+					if (c < (ulongint)right) {
+						right = c;
 					}
 				}
 			}
@@ -2574,20 +2637,22 @@ void RollImage::waterfallUpMargins(void) {
 //////////////////////////////
 //
 // RollImage::waterfallRightMargins -- Fill in margin areas that are blocked
-//     from up/down by dust by going right from the left side of the image.
+//     from up/down by dust by going right from the left side of row r.
 //     This function is needed to go around fingerprints to avoid spurious
-//     hole detection on the edges of the roll.  Each row is filled on its
-//     own, so the image is walked a row at a time.
+//     hole detection on the edges of the roll.
 //
 
-void RollImage::waterfallRightMargins(void) {
-	ulongint rows = getRows();
+void RollImage::waterfallRightMargins(ulongint r) {
 	ulongint cols = getCols();
+	pixtype* row = pixelType[r].begin();
 
-	for (ulongint r=0; r<rows; r++) {
-		auto row = pixelType[r];
-		for (ulongint c=0; c+1<cols; c++) {
-			if (row[c] != PIX_MARGIN || row[c+1] == PIX_PAPER) {
+	// Margin spreads from margin only: the search goes to the next pixel
+	// of it, and the fill runs on from there while it lasts.
+	ulongint c = 0;
+	while (c+1 < cols) {
+		c = m_notPaper.find(r, row, c, cols-1, PIX_MARGIN);
+		for (; (c+1 < cols) && (row[c] == PIX_MARGIN); c++) {
+			if (row[c+1] == PIX_PAPER) {
 				continue;
 			}
 			row[c+1] = PIX_MARGIN;
@@ -2607,20 +2672,23 @@ void RollImage::waterfallRightMargins(void) {
 //////////////////////////////
 //
 // RollImage::waterfallLeftMargins -- Fill in margin areas that are blocked
-//     from up/down by dust by going left from the right side of the image.
+//     from up/down by dust by going left from the right side of row r.
 //     This function is needed to go around fingerprints to avoid spurious
-//     hole detection on the edges of the roll.  Each row is filled on its
-//     own, so the image is walked a row at a time.
+//     hole detection on the edges of the roll.
 //
 
-void RollImage::waterfallLeftMargins(void) {
-	ulongint rows = getRows();
+void RollImage::waterfallLeftMargins(ulongint r) {
 	ulongint cols = getCols();
+	pixtype* row = pixelType[r].begin();
 
-	for (ulongint r=0; r<rows; r++) {
-		auto row = pixelType[r];
-		for (ulongint c=cols-1; c>0; c--) {
-			if (row[c] != PIX_MARGIN || row[c-1] == PIX_PAPER) {
+	// As in waterfallRightMargins, from the other side: `end` is one past
+	// the column in hand, and the first column has nothing to its left.
+	ulongint end = cols;
+	while (end > 1) {
+		end = m_notPaper.findLastEnd(r, row, 1, end, PIX_MARGIN);
+		for (; (end > 1) && (row[end-1] == PIX_MARGIN); end--) {
+			ulongint c = end - 1;
+			if (row[c-1] == PIX_PAPER) {
 				continue;
 			}
 			row[c-1] = PIX_MARGIN;

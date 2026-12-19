@@ -5,6 +5,7 @@
 //
 
 #include "HoleStream.h"
+#include "ByteScan.h"
 
 #include <algorithm>
 #include <utility>
@@ -61,17 +62,13 @@ size_t HoleStream::join(size_t a, size_t b) {
 void HoleStream::addRow(const ucharint* green) {
 	const ulongint row = m_rows;
 
-	// The runs of light pixels in this row.
+	// The runs of light pixels in this row.  A row is mostly dark paper,
+	// so the ends of a run are searched for eight pixels at a time.
+	const ucharint threshold = (ucharint)m_threshold;
 	m_current.clear();
-	for (ulongint c=0; c<m_cols; ) {
-		if (!aboveThreshold(green[c], m_threshold)) {
-			c++;
-			continue;
-		}
+	for (ulongint c=findAtLeast(green, 0, m_cols, threshold); c<m_cols; c=findAtLeast(green, c, m_cols, threshold)) {
 		ulongint start = c;
-		while (c < m_cols && aboveThreshold(green[c], m_threshold)) {
-			c++;
-		}
+		c = findBelow(green, c, m_cols, threshold);
 		m_current.push_back({start, c - 1, NONE});
 	}
 

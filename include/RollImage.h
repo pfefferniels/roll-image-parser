@@ -30,6 +30,7 @@
 #include "TearInfo.h"
 #include "RollOptions.h"
 #include "Raster.h"
+#include "BlockMap.h"
 #include "CheckSum.h"
 
 #ifndef DONOTUSEFFT
@@ -264,11 +265,12 @@ class RollImage : public TiffFile, public RollOptions {
 		void       analyzeBasicMargins         (void);
 		void       analyzeAdvancedMargins      (void);
 		void       analyzeLeaders              (void);
-		void       getRawMargins               (void);
-		void       waterfallDownMargins        (void);
-		void       waterfallUpMargins          (void);
-		void       waterfallLeftMargins        (void);
-		void       waterfallRightMargins       (void);
+		void       getRawMargins               (ulongint row);
+		void       waterfallDownMargins        (ulongint row);
+		void       waterfallUpMargins          (ulongint row);
+		void       waterfallLeftMargins        (ulongint row);
+		void       waterfallRightMargins       (ulongint row);
+		const BlockMap& getNotPaper            (void);
 		ulongint   findLeftLeaderBoundary      (std::vector<int>& margin, double avg,
 		                                        ulongint cols, ulongint searchlength);
 		ulongint   findRightLeaderBoundary     (std::vector<int>& margin, double avg,
@@ -337,6 +339,14 @@ class RollImage : public TiffFile, public RollOptions {
 
 		// The MD5 digest of the green values given so far, row by row.
 		MD5Digest  m_greenDigest;
+
+		// The blocks of each row of pixelType that hold anything but
+		// paper, once analyzeBasicMargins has looked at the image; every
+		// block, before.  From there until the tears are described no
+		// paper is written over, nor anything turned to paper.  The steps
+		// of analyze() after that do write over paper, so it drops the map
+		// before them.
+		BlockMap   m_notPaper;
 
 //		bool       m_debug                     = false;
 //		bool       m_warning                   = false;
